@@ -16,6 +16,6 @@ $('location').onclick = () => {
   navigator.geolocation.getCurrentPosition(
     () => { $('location-result').textContent = 'LOCATION_OK الموقع شغال'; },
     (e) => { $('location-result').textContent = 'LOCATION_BLOCKED الموقع غير متاح (' + e.code + ')'; },
-    { timeout: 30000, maximumAge: 600000 },
+    { enableHighAccuracy: true, timeout: 60000, maximumAge: 600000 },
   );
 };
