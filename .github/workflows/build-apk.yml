@@ -61,7 +61,7 @@ jobs:
         run: engine/sign.sh "$RUNNER_TEMP/project" "$RUNNER_TEMP/out"
 
       - name: Upload APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: apk
           path: ${{ runner.temp }}/out/

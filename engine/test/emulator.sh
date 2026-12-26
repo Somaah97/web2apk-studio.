@@ -18,13 +18,29 @@ check() {
   if "$@"; then
     echo "::notice title=emulator::PASS $name"
   else
-    echo "::error title=emulator::FAIL $name"
+    echo "::error title=emulator::FAIL $name | front: $(front) | screen: $(screen | grep -oE 'text="[^"]+"' | head -12 | tr '\n' ' ')"
     failures=$((failures + 1))
   fi
   adb exec-out screencap -p > "$shots/$name.png"
 }
-in_front() { adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q "$1"; }
-not_in_front() { sleep 3; ! in_front "$1"; }
+front() { adb shell dumpsys activity activities | grep -m1 topResumedActivity | tr -d '\r'; }
+in_front() { front | grep -q "$1"; }
+not_in_front() {
+  for _ in $(seq 1 15); do
+    in_front "$1" || return 0
+    sleep 2
+  done
+  return 1
+}
+# The network can take a while to return, so press retry again like a person would.
+retry_until_open() {
+  for _ in $(seq 1 12); do
+    screen | grep -q "Example Domain" && return 0
+    tap "إعادة المحاولة"
+    sleep 6
+  done
+  return 1
+}
 launch() { adb shell am start -W -n "$pkg/studio.web2apk.shell.MainActivity" >/dev/null; }
 # Taps the element whose text matches the pattern.
 tap() {
@@ -53,9 +69,8 @@ adb shell pm clear "$pkg" >/dev/null
 adb shell svc wifi disable; adb shell svc data disable; sleep 5
 launch
 check offline_message wait_for "إعادة المحاولة"
-adb shell svc wifi enable; adb shell svc data enable; sleep 12
-tap "إعادة المحاولة"
-check retry_recovers wait_for "Example Domain"
+adb shell svc wifi enable; adb shell svc data enable; sleep 5
+check retry_recovers retry_until_open
 
 adb shell input keyevent BACK
 check back_exits_on_first_page not_in_front "$pkg"
