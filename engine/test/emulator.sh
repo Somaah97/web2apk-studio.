@@ -95,8 +95,11 @@ if [ -n "${4:-}" ]; then
   adb shell am force-stop "$pkg"
   adb shell locksettings set-pin 1234
   launch
-  sleep 3
-  adb shell input keyevent BACK
+  for _ in 1 2 3 4 5; do
+    sleep 4
+    screen | grep -q "التطبيق مقفل" && break
+    adb shell input keyevent BACK
+  done
   check lock_cancel_stays_locked wait_for "التطبيق مقفل"
   check lock_cancel_hides_page hidden
   tap "فتح التطبيق"
@@ -107,6 +110,7 @@ if [ -n "${4:-}" ]; then
   check camera_asks_first wait_for "While using the app"
   tap "While using the app"
   check camera_works wait_for "CAMERA_OK"
+  sleep 8 # the video closes by itself and the buttons move up
   adb emu geo fix 46.6753 24.7136 >/dev/null
   tap "LOCATION"
   check location_asks_first wait_for "While using the app"
