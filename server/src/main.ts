@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppModule } from './app.module';
+import { MAX_SITE_UPLOAD } from './projects/site-files';
 import { AppConfig, loadConfig } from './config';
 
 export async function createApp(config: AppConfig) {
@@ -34,6 +35,7 @@ export async function createApp(config: AppConfig) {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  app.use('/api/uploads', express.raw({ type: 'application/octet-stream', limit: MAX_SITE_UPLOAD }));
   app.use(express.json({ limit: '3mb' }));
 
   const web = join(__dirname, '../../../web/dist');

@@ -116,7 +116,8 @@ class MainActivity : Activity() {
         }
 
         createWebView()
-        val restored = savedInstanceState?.let { webView?.restoreState(it) }
+        // History of a previous address must not bring that address back.
+        val restored = savedInstanceState?.takeIf { it.getString("start") == startUrl }?.let { webView?.restoreState(it) }
         if (restored == null) webView?.loadUrl(startUrl)
 
         showBanner()
@@ -621,6 +622,7 @@ class MainActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString("start", startUrl)
         webView?.saveState(outState)
     }
 

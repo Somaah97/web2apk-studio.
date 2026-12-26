@@ -2,7 +2,8 @@ import {
   ConflictException, Controller, Get, HttpException, Inject, Injectable, Logger, NotFoundException, OnApplicationBootstrap,
   OnModuleDestroy, Param, ParseUUIDPipe, Post, StreamableFile,
 } from '@nestjs/common';
-import { CurrentUser, User } from '../auth/auth';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { CurrentUser, Public, User } from '../auth/auth';
 import { AppConfig, CONFIG } from '../config';
 import { Db } from '../db.service';
 import type { ProjectRow } from '../projects/projects';
@@ -149,6 +150,12 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
     const ready = await this.engine.health();
     if (!ready.ready) throw new HttpException({ message: ready.message }, 503);
 
+    const site = await this.db.one<{ sha256: string }>(
+      'select s.sha256 from projects p join site_files s on s.id = p.site_id where p.id = $1 and p.user_id = $2', [projectId, user.id]);
+    if (site && !this.config.publicUrl.startsWith('https://')) {
+      throw new HttpException({ message: 'تطبيقات HTML تحتاج ضبط PUBLIC_URL في إعدادات الاستضافة' }, 503);
+    }
+
     const { build, project } = await this.db
       .tx(async (c) => {
         const { rows: [project] } = await c.query<ProjectRow>(
@@ -186,6 +193,15 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
         allowCamera: project.allow_camera,
         allowLocation: project.allow_location,
         appLock: project.app_lock,
+        shareButton: project.share_button,
+        tapVibration: project.tap_vibration,
+        liveUrl: this.config.publicUrl ? `${this.config.publicUrl}/api/live/${project.live_key}` : null,
+        site: site
+          ? {
+              url: `${this.config.publicUrl}/api/build-files/${build.id}/${this.fileSignature(build.id)}`,
+              sha256: site.sha256,
+            }
+          : null,
       });
     } catch (error) {
       if (!(error instanceof EngineError)) this.log.error(error);
@@ -193,6 +209,21 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
     }
     this.schedule();
     return publicBuild((await this.db.one<BuildRow>('select * from builds where id = $1', [build.id]))!);
+  }
+
+  private fileSignature(buildId: string) {
+    return createHmac('sha256', this.config.sessionSecret).update(`build-files:${buildId}`).digest('hex');
+  }
+
+  /** The packed pages, for the build machine only and only while its build is running. */
+  async filesFor(buildId: string, signature: string) {
+    const ok = /^[0-9a-f]{64}$/.test(signature) &&
+      timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(this.fileSignature(buildId), 'hex'));
+    const found = ok && await this.db.one<{ data: Buffer }>(
+      `select s.data from builds b join projects p on p.id = b.project_id join site_files s on s.id = p.site_id
+       where b.id = $1 and b.status in ${ACTIVE}`, [buildId]);
+    if (!found) throw new NotFoundException();
+    return found.data;
   }
 
   private async owned(userId: string, id: string) {
@@ -299,6 +330,12 @@ export class BuildsController {
   @Get('builds/:id/apk')
   async apk(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
     return apkFile(await this.builds.download(user.id, id));
+  }
+
+  @Public()
+  @Get('build-files/:id/:signature')
+  async files(@Param('id', ParseUUIDPipe) id: string, @Param('signature') signature: string) {
+    return new StreamableFile(await this.builds.filesFor(id, signature), { type: 'application/zip' });
   }
 
   @Get('stats')

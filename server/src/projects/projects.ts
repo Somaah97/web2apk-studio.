@@ -8,6 +8,10 @@ import { Db } from '../db.service';
 import { InputError, parse } from '../http';
 import { parseSiteUrl, SiteChecker } from '../site/site-checker';
 import { processIcon } from './icon';
+import { SiteFilesService } from './site-files';
+
+// Pages packed in the app are served from this address inside it. See SiteFiles.kt.
+const PACKED_URL = 'https://appassets.androidplatform.net/index.html';
 
 export interface ProjectRow {
   id: string;
@@ -26,6 +30,10 @@ export interface ProjectRow {
   allow_location: boolean;
   app_lock: boolean;
   share_token: string | null;
+  share_button: boolean;
+  tap_vibration: boolean;
+  live_key: string;
+  site_id: string | null;
   last_version: number;
   created_at: Date;
   updated_at: Date;
@@ -52,7 +60,10 @@ const line = (max: number, empty: string, long: string) =>
 const color = z.string('اختر اللون').regex(/^#[0-9a-fA-F]{6}$/, 'اللون غير صحيح').transform((c) => c.toUpperCase());
 
 const projectSchema = z.object({
-  websiteUrl: z.string('اكتب رابط الموقع').trim().min(1, 'اكتب رابط الموقع'),
+  source: z.enum(['url', 'files']).default('url'),
+  websiteUrl: z.string('اكتب رابط الموقع').trim().default(''),
+  // Left out on edits that keep the files already saved.
+  siteId: z.uuid('ارفع الملف مرة ثانية').optional(),
   appName: line(30, 'اكتب اسم التطبيق', 'اسم التطبيق طويل، الحد 30 حرف').refine((s) => s.length > 0, 'اكتب اسم التطبيق'),
   packageId: z
     .string()
@@ -69,17 +80,26 @@ const projectSchema = z.object({
   allowCamera: z.boolean().default(false),
   allowLocation: z.boolean().default(false),
   appLock: z.boolean().default(false),
+  shareButton: z.boolean().default(false),
+  tapVibration: z.boolean().default(false),
   orientation: z.enum(['auto', 'portrait', 'landscape'], 'اختر اتجاه العرض').default('auto'),
 });
 
 const COLUMNS = `id, user_id, app_name, website_url, package_id, icon is not null as has_icon, primary_color, splash_color,
-  splash_text, dark_mode, orientation, allow_camera, allow_location, app_lock, share_token, last_version, created_at, updated_at`;
-type Listed = Omit<ProjectRow, 'icon'> & { has_icon: boolean };
+  splash_text, dark_mode, orientation, allow_camera, allow_location, app_lock, share_token, share_button, tap_vibration, site_id, live, last_version, created_at, updated_at,
+  (select json_build_object('fileCount', s.file_count, 'size', s.size) from site_files s where s.id = site_id) as site`;
+type Listed = Omit<ProjectRow, 'icon'> & {
+  has_icon: boolean;
+  live: { url?: string; banner?: { on: boolean }; message?: { on: boolean } };
+  site: { fileCount: number; size: number } | null;
+};
 
 const publicProject = (p: Listed) => ({
   id: p.id,
   appName: p.app_name,
-  websiteUrl: p.website_url,
+  websiteUrl: p.site_id ? null : p.website_url,
+  site: p.site,
+  liveActive: !!(p.live.url || p.live.banner?.on || p.live.message?.on),
   packageId: p.package_id,
   iconUrl: p.has_icon ? `/api/projects/${p.id}/icon?v=${p.updated_at.getTime()}` : null,
   primaryColor: p.primary_color,
@@ -91,6 +111,8 @@ const publicProject = (p: Listed) => ({
   allowLocation: p.allow_location,
   appLock: p.app_lock,
   shareToken: p.share_token,
+  shareButton: p.share_button,
+  tapVibration: p.tap_vibration,
   lastVersion: p.last_version,
   createdAt: p.created_at,
   updatedAt: p.updated_at,
@@ -105,7 +127,20 @@ function rethrowDuplicate(error: unknown): never {
 
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly db: Db, private readonly sites: SiteChecker, private readonly builds: BuildsService) {}
+  constructor(private readonly db: Db, private readonly sites: SiteChecker, private readonly builds: BuildsService, private readonly siteFiles: SiteFilesService) {}
+
+  /** Works out where the app's pages come from: a checked website, or files the user uploaded. */
+  private async source(userId: string, input: z.infer<typeof projectSchema>, current?: Listed) {
+    if (input.source === 'files') {
+      const siteId = input.siteId ?? current?.site_id;
+      if (!siteId || !(await this.siteFiles.owns(userId, siteId))) throw new InputError('ارفع ملف HTML أو ZIP', 'site');
+      return { websiteUrl: PACKED_URL, siteId };
+    }
+    if (!input.websiteUrl) throw new InputError('اكتب رابط الموقع', 'websiteUrl');
+    const websiteUrl = parseSiteUrl(input.websiteUrl).href;
+    if (websiteUrl !== current?.website_url) await this.sites.check(websiteUrl);
+    return { websiteUrl, siteId: null };
+  }
 
   async list(userId: string) {
     const projects = await this.db.rows<Listed>(
@@ -134,18 +169,18 @@ export class ProjectsService {
 
   async create(userId: string, body: unknown) {
     const input = parse(projectSchema, body);
-    const websiteUrl = parseSiteUrl(input.websiteUrl).href;
     const icon = input.icon ? await processIcon(input.icon) : null;
-    await this.sites.check(websiteUrl);
+    const { websiteUrl, siteId } = await this.source(userId, input);
     const packageId = input.packageId || `com.web2apk.app${randomBytes(5).toString('hex')}`;
     const created = await this.db
       .one<{ id: string }>(
         `insert into projects (user_id, app_name, website_url, package_id, icon, icon_full_bleed, primary_color,
-           splash_color, splash_text, dark_mode, orientation, allow_camera, allow_location, app_lock)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning id`,
+           splash_color, splash_text, dark_mode, orientation, allow_camera, allow_location, app_lock,
+           share_button, tap_vibration, site_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning id`,
         [userId, input.appName, websiteUrl, packageId, icon?.icon ?? null, icon?.fullBleed ?? false, input.primaryColor,
           input.splashColor, input.splashText || input.appName, input.darkMode, input.orientation,
-          input.allowCamera, input.allowLocation, input.appLock])
+          input.allowCamera, input.allowLocation, input.appLock, input.shareButton, input.tapVibration, siteId])
       .catch(rethrowDuplicate);
     return this.get(userId, created!.id);
   }
@@ -153,9 +188,8 @@ export class ProjectsService {
   async update(userId: string, id: string, body: unknown) {
     const current = await this.row(userId, id);
     const input = parse(projectSchema, body);
-    const websiteUrl = parseSiteUrl(input.websiteUrl).href;
     const icon = input.icon ? await processIcon(input.icon) : null;
-    if (websiteUrl !== current.website_url) await this.sites.check(websiteUrl);
+    const { websiteUrl, siteId } = await this.source(userId, input, current);
     await this.db
       .rows(
         `update projects set app_name = $3, website_url = $4, package_id = $5, primary_color = $6, splash_color = $7,
@@ -163,12 +197,13 @@ export class ProjectsService {
            icon = case when $11 then $12 else icon end,
            icon_full_bleed = case when $11 then $13 else icon_full_bleed end,
            allow_camera = $14, allow_location = $15, app_lock = $16,
+           share_button = $17, tap_vibration = $18, site_id = $19,
            updated_at = now()
          where id = $1 and user_id = $2`,
         [id, userId, input.appName, websiteUrl, input.packageId || current.package_id, input.primaryColor, input.splashColor,
           input.splashText || input.appName, input.darkMode, input.orientation,
           input.icon !== undefined, icon?.icon ?? null, icon?.fullBleed ?? false,
-          input.allowCamera, input.allowLocation, input.appLock])
+          input.allowCamera, input.allowLocation, input.appLock, input.shareButton, input.tapVibration, siteId])
       .catch(rethrowDuplicate);
     return this.get(userId, id);
   }

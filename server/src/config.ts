@@ -4,6 +4,8 @@ export interface AppConfig {
   appPassword: string;
   sessionSecret: string;
   production: boolean;
+  /** Address of this platform as phones and GitHub reach it. Render sets it by itself. */
+  publicUrl: string;
   dailyBuildLimit: number;
   github: { apiUrl: string; repo: string; branch: string; token: string };
 }
@@ -23,6 +25,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     appPassword: need('APP_PASSWORD', 10),
     sessionSecret: need('SESSION_SECRET', 32),
     production: env.NODE_ENV === 'production',
+    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, ''),
     dailyBuildLimit: Number(env.DAILY_BUILD_LIMIT) || 20,
     github: {
       apiUrl: env.GITHUB_API_URL || 'https://api.github.com',

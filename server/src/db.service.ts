@@ -63,6 +63,23 @@ const MIGRATIONS = [
     add column app_lock boolean not null default false,
     add column share_token text unique;
   `,
+  `
+  create table site_files (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references users(id) on delete cascade,
+    data bytea not null,
+    sha256 text not null,
+    file_count int not null,
+    size int not null,
+    created_at timestamptz not null default now()
+  );
+  alter table projects
+    add column site_id uuid references site_files(id),
+    add column share_button boolean not null default false,
+    add column tap_vibration boolean not null default false,
+    add column live jsonb not null default '{}',
+    add column live_key text not null unique default replace(gen_random_uuid()::text, '-', '');
+  `,
 ];
 
 @Injectable()

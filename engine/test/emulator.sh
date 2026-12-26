@@ -46,7 +46,7 @@ launch() { adb shell am start -W -n "$pkg/studio.web2apk.shell.MainActivity" >/d
 # Taps the element whose text matches the pattern.
 tap() {
   local bounds
-  bounds=$(screen | grep -oE "text=\"($1)[^>]*bounds=\"[^\"]*\"" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
+  bounds=$(screen | grep -oE "(text|content-desc)=\"($1)[^>]*bounds=\"[^\"]*\"" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | head -1)
   [ -n "$bounds" ] || return 1
   read -r x1 y1 x2 y2 <<<"$(tr -c '0-9\n' ' ' <<<"$bounds")"
   adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
@@ -58,7 +58,7 @@ launch
 check page_opens wait_for "Example Domain"
 check app_in_front in_front "$pkg"
 
-adb shell input tap $(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | awk -Fx '{ print $1 - 105, $2 - 235 }')
+tap "مشاركة"
 check share_button_opens_sheet wait_for "example.com"
 adb shell input keyevent BACK; sleep 2
 launch

@@ -17,6 +17,11 @@ export interface BuildConfig {
   allowCamera: boolean;
   allowLocation: boolean;
   appLock: boolean;
+  shareButton: boolean;
+  tapVibration: boolean;
+  liveUrl: string | null;
+  /** Pages packed inside the app; the engine downloads them from here. */
+  site: { url: string; sha256: string } | null;
 }
 
 export interface EngineState {

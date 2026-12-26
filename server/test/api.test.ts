@@ -4,15 +4,17 @@ import assert from 'node:assert/strict';
 import { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { Client } from 'pg';
+import { unzipSync, zipSync } from 'fflate';
 import sharp from 'sharp';
 import { createApp } from '../src/main';
+import { packSite } from '../src/projects/site-files';
 import { SiteChecker } from '../src/site/site-checker';
 import { FakeGitHub } from './fake-github';
 
 const databaseUrl = process.env.TEST_DATABASE_URL ?? 'postgres://w2a:w2a@127.0.0.1:5432/w2a_test';
 const github = new FakeGitHub();
 const config = {
-  port: 0, databaseUrl, appPassword: 'a-long-password', sessionSecret: 's'.repeat(32), production: false, dailyBuildLimit: 3,
+  port: 0, databaseUrl, appPassword: 'a-long-password', sessionSecret: 's'.repeat(32), production: false, publicUrl: 'https://platform.test', dailyBuildLimit: 3,
   github: { apiUrl: '', repo: 'me/repo.', branch: 'main', token: 'test-token' },
 };
 let app: INestApplication;
@@ -52,7 +54,7 @@ const valid = { websiteUrl: 'https://example.com', appName: 'متجري', primar
 before(async () => {
   const db = new Client(databaseUrl);
   await db.connect();
-  await db.query('drop table if exists builds, projects, users, schema_version');
+  await db.query('drop table if exists builds, projects, site_files, users, schema_version');
   await db.end();
   await github.listen();
   config.github.apiUrl = github.url;
@@ -157,6 +159,56 @@ test('follows a build to a downloadable APK, across a server restart', async () 
 
   await call('DELETE', `/api/projects/${p.id}`);
   assert.ok(github.calls.includes('DELETE /artifacts/99'));
+});
+
+test('packs uploaded pages and refuses unsafe ones', () => {
+  const page = Buffer.from('<!doctype html><h1>hi</h1>');
+  const zip = (files: Record<string, Uint8Array>) => Buffer.from(zipSync(files));
+  const names = (b: Buffer) => Object.keys(unzipSync(packSite(b).zip)).sort();
+  assert.deepEqual(names(page), ['index.html']);
+  assert.deepEqual(names(zip({ 'my/index.html': page, 'my/_next/a.js': page, '__MACOSX/x': page, 'readme.txt': page })), ['_next/a.js', 'index.html']);
+  assert.deepEqual(names(zip({ 'shop.html': page })), ['index.html', 'shop.html']);
+  assert.throws(() => packSite(zip({ '../../evil.html': page })), /غير مدعوم/);
+  assert.throws(() => packSite(zip({ 'a.txt': page })), /index\.html/);
+  assert.throws(() => packSite(Buffer.from('hello')), /HTML/);
+  assert.throws(() => packSite(zip({ 'index.html': page, 'big.bin': new Uint8Array(26 * 1024 * 1024) })), /25 ميجابايت/);
+});
+
+test('builds an app from uploaded files and updates it remotely', async () => {
+  const upload = (body: string, headers = {}) => fetch(`${base}/api/uploads`, {
+    method: 'POST', body, headers: { cookie, 'x-requested-with': 'web2apk', 'content-type': 'application/octet-stream', ...headers },
+  });
+  assert.equal((await upload('<h1>x</h1>', { cookie: '' })).status, 401);
+  assert.equal((await call('POST', '/api/projects', { ...valid, source: 'files' })).body.field, 'site');
+  const { id: siteId } = (await (await upload('<h1>x</h1>')).json()) as { id: string };
+  const { body: p } = await call('POST', '/api/projects', { ...valid, source: 'files', siteId, packageId: 'com.shop.files' });
+  assert.equal(p.websiteUrl, null);
+  assert.equal(p.site.fileCount, 1);
+  assert.equal((await call('PUT', `/api/projects/${p.id}`, { ...valid, source: 'files', shareButton: true })).body.site.fileCount, 1);
+
+  const { body: build } = await call('POST', `/api/projects/${p.id}/builds`);
+  const sent = JSON.parse(Buffer.from(github.dispatched[0].config, 'base64').toString());
+  const path = sent.site.url.replace('https://platform.test', '');
+  const anyone = { cookie: '' };
+  assert.equal((await call('GET', path, undefined, anyone)).status, 200);
+  assert.equal((await call('GET', path.slice(0, -1) + (path.endsWith('0') ? '1' : '0'), undefined, anyone)).status, 404);
+  github.conclusion = 'success';
+  await until(build.id, 'succeeded');
+  assert.equal((await call('GET', path, undefined, anyone)).status, 404);
+
+  const livePath = sent.liveUrl.replace('https://platform.test', '');
+  assert.deepEqual((await call('GET', livePath, undefined, anyone)).body, { url: null, banner: null, message: null });
+  const live = { url: '', banner: { on: true, text: 'خصم', color: '#FF0000', link: '' }, message: { on: false, title: '', body: '', button: '', link: '' } };
+  assert.equal((await call('PUT', `/api/projects/${p.id}/live`, live, anyone)).status, 401);
+  assert.equal((await call('PUT', `/api/projects/${p.id}/live`, { ...live, url: 'http://a.com' })).body.field, 'url');
+  assert.equal((await call('PUT', `/api/projects/${p.id}/live`, { ...live, banner: { ...live.banner, text: '' } })).body.field, 'bannerText');
+  assert.equal((await call('PUT', `/api/projects/${p.id}/live`, live)).status, 200);
+  const first = (await call('GET', livePath, undefined, anyone)).body.banner;
+  assert.equal(first.text, 'خصم');
+  await call('PUT', `/api/projects/${p.id}/live`, { ...live, banner: { ...live.banner, text: 'خصم جديد' } });
+  assert.notEqual((await call('GET', livePath, undefined, anyone)).body.banner.id, first.id);
+  assert.equal((await call('GET', `/api/projects/${p.id}`)).body.liveActive, true);
+  await call('DELETE', `/api/projects/${p.id}`);
 });
 
 test('a failed build explains itself and the project survives', async () => {

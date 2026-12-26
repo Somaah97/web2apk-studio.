@@ -9,6 +9,8 @@ import { AppConfig, CONFIG } from './config';
 import { Db } from './db.service';
 import { ArabicErrors } from './http';
 import { ProjectsController, ProjectsService, SharedController } from './projects/projects';
+import { LiveController, LiveService } from './projects/live';
+import { SiteFilesController, SiteFilesService } from './projects/site-files';
 import { SiteChecker } from './site/site-checker';
 
 @Controller('api/health')
@@ -26,14 +28,14 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }])],
-      controllers: [HealthController, AuthController, ProjectsController, SharedController, BuildsController],
+      controllers: [HealthController, AuthController, ProjectsController, SharedController, SiteFilesController, LiveController, BuildsController],
       providers: [
         { provide: CONFIG, useValue: config },
         { provide: BuildEngine, useClass: GitHubActionsEngine },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_FILTER, useClass: ArabicErrors },
-        Db, AuthService, SiteChecker, ProjectsService, BuildsService,
+        Db, AuthService, SiteChecker, ProjectsService, BuildsService, SiteFilesService, LiveService,
       ],
     };
   }
