@@ -17,6 +17,7 @@ import { ProjectDetails } from './pages/ProjectDetails';
 import { EditProject, ProjectForm } from './pages/ProjectForm';
 import { Projects } from './pages/Projects';
 import { Settings } from './pages/Settings';
+import { Shared } from './pages/Shared';
 import { Empty, Loading } from './ui/kit';
 import { Layout } from './ui/Layout';
 
@@ -60,6 +61,9 @@ function App() {
   );
 }
 
+// Share links open for anyone, so they never reach the login check.
+const shared = /^\/s\/([^/]+)\/?$/.exec(location.pathname)?.[1];
+
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>,
+  <StrictMode>{shared ? <Shared token={shared} /> : <BrowserRouter><App /></BrowserRouter>}</StrictMode>,
 );

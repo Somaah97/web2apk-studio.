@@ -8,7 +8,7 @@ import { GitHubActionsEngine } from './builds/github-actions.engine';
 import { AppConfig, CONFIG } from './config';
 import { Db } from './db.service';
 import { ArabicErrors } from './http';
-import { ProjectsController, ProjectsService } from './projects/projects';
+import { ProjectsController, ProjectsService, SharedController } from './projects/projects';
 import { SiteChecker } from './site/site-checker';
 
 @Controller('api/health')
@@ -26,7 +26,7 @@ export class AppModule {
     return {
       module: AppModule,
       imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }])],
-      controllers: [HealthController, AuthController, ProjectsController, BuildsController],
+      controllers: [HealthController, AuthController, ProjectsController, SharedController, BuildsController],
       providers: [
         { provide: CONFIG, useValue: config },
         { provide: BuildEngine, useClass: GitHubActionsEngine },

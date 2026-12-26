@@ -3,6 +3,7 @@ import { ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, Build, formatDate, formatSize, isActive, ProjectWithBuilds, useData } from '../api';
 import { AppIcon, BuildProgress, Button, buttonClass, Card, ConfirmDialog, DownloadLink, Loading, Notice, StatusBadge } from '../ui/kit';
+import { ShareCard } from '../ui/ShareCard';
 
 const ORIENTATION = { auto: 'تلقائي', portrait: 'عمودي', landscape: 'أفقي' };
 
@@ -102,6 +103,8 @@ export function ProjectDetails() {
         </div>
       </Card>
 
+      <ShareCard project={p} ready={!!ready} onChange={reload} />
+
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <Card>
           <h2 className="mb-2">البيانات</h2>
@@ -111,6 +114,9 @@ export function ProjectDetails() {
             <Row label="نص شاشة البداية">{p.splashText}</Row>
             <Row label="اتجاه العرض">{ORIENTATION[p.orientation]}</Row>
             <Row label="الوضع الداكن">{p.darkMode ? 'مفعّل' : 'غير مفعّل'}</Row>
+            <Row label="المميزات">
+              {[p.appLock && 'القفل', p.allowCamera && 'الكاميرا', p.allowLocation && 'الموقع'].filter(Boolean).join('، ') || 'لا يوجد'}
+            </Row>
             <Row label="تاريخ الإنشاء">{formatDate(p.createdAt)}</Row>
             <Row label="آخر تعديل">{formatDate(p.updatedAt)}</Row>
           </dl>

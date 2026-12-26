@@ -2,8 +2,8 @@ import { Body, Controller, Delete, Get, Header, HttpCode, Injectable, NotFoundEx
 import { Throttle } from '@nestjs/throttler';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { CurrentUser, User } from '../auth/auth';
-import { BuildsService, publicBuild } from '../builds/builds';
+import { CurrentUser, Public, User } from '../auth/auth';
+import { apkFile, BuildsService, publicBuild, versionName } from '../builds/builds';
 import { Db } from '../db.service';
 import { InputError, parse } from '../http';
 import { parseSiteUrl, SiteChecker } from '../site/site-checker';
@@ -22,6 +22,10 @@ export interface ProjectRow {
   splash_text: string;
   dark_mode: boolean;
   orientation: 'auto' | 'portrait' | 'landscape';
+  allow_camera: boolean;
+  allow_location: boolean;
+  app_lock: boolean;
+  share_token: string | null;
   last_version: number;
   created_at: Date;
   updated_at: Date;
@@ -62,11 +66,14 @@ const projectSchema = z.object({
   splashColor: color,
   splashText: line(60, 'اكتب نص شاشة البداية', 'نص شاشة البداية طويل، الحد 60 حرف').default(''),
   darkMode: z.boolean().default(false),
+  allowCamera: z.boolean().default(false),
+  allowLocation: z.boolean().default(false),
+  appLock: z.boolean().default(false),
   orientation: z.enum(['auto', 'portrait', 'landscape'], 'اختر اتجاه العرض').default('auto'),
 });
 
 const COLUMNS = `id, user_id, app_name, website_url, package_id, icon is not null as has_icon, primary_color, splash_color,
-  splash_text, dark_mode, orientation, last_version, created_at, updated_at`;
+  splash_text, dark_mode, orientation, allow_camera, allow_location, app_lock, share_token, last_version, created_at, updated_at`;
 type Listed = Omit<ProjectRow, 'icon'> & { has_icon: boolean };
 
 const publicProject = (p: Listed) => ({
@@ -80,6 +87,10 @@ const publicProject = (p: Listed) => ({
   splashText: p.splash_text,
   darkMode: p.dark_mode,
   orientation: p.orientation,
+  allowCamera: p.allow_camera,
+  allowLocation: p.allow_location,
+  appLock: p.app_lock,
+  shareToken: p.share_token,
   lastVersion: p.last_version,
   createdAt: p.created_at,
   updatedAt: p.updated_at,
@@ -130,10 +141,11 @@ export class ProjectsService {
     const created = await this.db
       .one<{ id: string }>(
         `insert into projects (user_id, app_name, website_url, package_id, icon, icon_full_bleed, primary_color,
-           splash_color, splash_text, dark_mode, orientation)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+           splash_color, splash_text, dark_mode, orientation, allow_camera, allow_location, app_lock)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning id`,
         [userId, input.appName, websiteUrl, packageId, icon?.icon ?? null, icon?.fullBleed ?? false, input.primaryColor,
-          input.splashColor, input.splashText || input.appName, input.darkMode, input.orientation])
+          input.splashColor, input.splashText || input.appName, input.darkMode, input.orientation,
+          input.allowCamera, input.allowLocation, input.appLock])
       .catch(rethrowDuplicate);
     return this.get(userId, created!.id);
   }
@@ -150,13 +162,38 @@ export class ProjectsService {
            splash_text = $8, dark_mode = $9, orientation = $10,
            icon = case when $11 then $12 else icon end,
            icon_full_bleed = case when $11 then $13 else icon_full_bleed end,
+           allow_camera = $14, allow_location = $15, app_lock = $16,
            updated_at = now()
          where id = $1 and user_id = $2`,
         [id, userId, input.appName, websiteUrl, input.packageId || current.package_id, input.primaryColor, input.splashColor,
           input.splashText || input.appName, input.darkMode, input.orientation,
-          input.icon !== undefined, icon?.icon ?? null, icon?.fullBleed ?? false])
+          input.icon !== undefined, icon?.icon ?? null, icon?.fullBleed ?? false,
+          input.allowCamera, input.allowLocation, input.appLock])
       .catch(rethrowDuplicate);
     return this.get(userId, id);
+  }
+
+  /** Turning sharing off and on again makes a new link, so an old one stops working for good. */
+  async share(userId: string, id: string, on: boolean) {
+    await this.row(userId, id);
+    await this.db.rows(
+      `update projects set share_token = case when $3 then coalesce(share_token, $4) end where id = $1 and user_id = $2`,
+      [id, userId, on, randomBytes(16).toString('hex')]);
+    return this.get(userId, id);
+  }
+
+  async shared(token: string) {
+    const project = /^[0-9a-f]{32}$/.test(token)
+      ? await this.db.one<ProjectRow>('select * from projects where share_token = $1', [token])
+      : undefined;
+    if (!project) throw new NotFoundException({ message: 'رابط المشاركة غير صحيح أو تم إيقافه' });
+    return { project, build: await this.builds.newestReady(project.id) };
+  }
+
+  async sharedApk(token: string) {
+    const { build } = await this.shared(token);
+    if (!build) throw new NotFoundException({ message: 'ما فيه نسخة جاهزة للتنزيل حاليًا' });
+    return this.builds.readApk(build);
   }
 
   async remove(userId: string, id: string) {
@@ -199,6 +236,17 @@ export class ProjectsController {
     return this.projects.update(user.id, id, body);
   }
 
+  @Post('projects/:id/share')
+  @HttpCode(200)
+  share(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.projects.share(user.id, id, true);
+  }
+
+  @Delete('projects/:id/share')
+  unshare(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.projects.share(user.id, id, false);
+  }
+
   @Delete('projects/:id')
   @HttpCode(204)
   remove(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
@@ -209,5 +257,37 @@ export class ProjectsController {
   @Header('Cache-Control', 'private, max-age=31536000, immutable')
   async icon(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
     return new StreamableFile(await this.projects.icon(user.id, id), { type: 'image/webp' });
+  }
+}
+
+/** What a visitor with a share link can see: the app's name, icon and file, and nothing about the owner. */
+@Public()
+@Controller('api/shared/:token')
+export class SharedController {
+  constructor(private readonly projects: ProjectsService) {}
+
+  @Get()
+  async info(@Param('token') token: string) {
+    const { project, build } = await this.projects.shared(token);
+    return {
+      appName: project.app_name,
+      primaryColor: project.primary_color,
+      iconUrl: project.icon ? `/api/shared/${token}/icon` : null,
+      versionName: build ? versionName(build.version) : null,
+      apkSize: build?.apk_size ?? null,
+    };
+  }
+
+  @Get('icon')
+  async icon(@Param('token') token: string) {
+    const { project } = await this.projects.shared(token);
+    if (!project.icon) throw new NotFoundException();
+    return new StreamableFile(project.icon, { type: 'image/webp' });
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Get('apk')
+  async apk(@Param('token') token: string) {
+    return apkFile(await this.projects.sharedApk(token));
   }
 }

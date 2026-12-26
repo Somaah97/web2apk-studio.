@@ -54,6 +54,13 @@ export const publicBuild = (b: BuildRow) => ({
   completedAt: b.completed_at,
 });
 
+export const apkFile = ({ apk, name }: { apk: Buffer; name: string }) =>
+  new StreamableFile(apk, {
+    type: 'application/vnd.android.package-archive',
+    disposition: `attachment; filename="${name}"`,
+    length: apk.length,
+  });
+
 @Injectable()
 export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger('Builds');
@@ -176,6 +183,9 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
         splashText: project.splash_text,
         darkMode: project.dark_mode,
         orientation: project.orientation,
+        allowCamera: project.allow_camera,
+        allowLocation: project.allow_location,
+        appLock: project.app_lock,
       });
     } catch (error) {
       if (!(error instanceof EngineError)) this.log.error(error);
@@ -227,7 +237,18 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async download(userId: string, id: string) {
-    const build = await this.owned(userId, id);
+    return this.readApk(await this.owned(userId, id));
+  }
+
+  /** The newest APK of a project that can still be downloaded. */
+  async newestReady(projectId: string) {
+    return this.db.one<WithProject>(
+      `select b.*, p.app_name, p.package_id from builds b join projects p on p.id = b.project_id
+       where b.project_id = $1 and b.status = 'succeeded' and b.apk_expires_at > now()
+       order by b.version desc limit 1`, [projectId]);
+  }
+
+  async readApk(build: WithProject) {
     if (build.status !== 'succeeded' || !build.apk_path) throw new NotFoundException({ message: 'ملف APK غير جاهز' });
     if (!publicBuild(build).downloadable) {
       throw new HttpException({ message: 'انتهت مدة حفظ الملف. اضغط إعادة البناء للحصول على نسخة جديدة.' }, 410);
@@ -277,12 +298,7 @@ export class BuildsController {
 
   @Get('builds/:id/apk')
   async apk(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
-    const { apk, name } = await this.builds.download(user.id, id);
-    return new StreamableFile(apk, {
-      type: 'application/vnd.android.package-archive',
-      disposition: `attachment; filename="${name}"`,
-      length: apk.length,
-    });
+    return apkFile(await this.builds.download(user.id, id));
   }
 
   @Get('stats')

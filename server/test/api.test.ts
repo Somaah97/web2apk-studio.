@@ -120,11 +120,13 @@ test('stores, serves, keeps and removes the icon', async () => {
 });
 
 test('follows a build to a downloadable APK, across a server restart', async () => {
-  const { body: p } = await call('POST', '/api/projects', { ...valid, packageId: 'com.shop.two' });
+  const { body: p } = await call('POST', '/api/projects', { ...valid, packageId: 'com.shop.two', appLock: true });
   const { body: build } = await call('POST', `/api/projects/${p.id}/builds`);
   const sent = JSON.parse(Buffer.from(github.dispatched[0].config, 'base64').toString());
   assert.equal(sent.packageId, 'com.shop.two');
   assert.equal(sent.versionCode, 1);
+  assert.equal(sent.appLock, true);
+  assert.equal(sent.allowCamera, false);
   assert.equal((await call('POST', `/api/projects/${p.id}/builds`)).status, 409);
   assert.equal((await call('GET', `/api/builds/${build.id}/apk`)).status, 404);
 
@@ -140,6 +142,19 @@ test('follows a build to a downloadable APK, across a server restart', async () 
   const apk = await fetch(`${base}/api/builds/${build.id}/apk`, { headers: { cookie } });
   assert.deepEqual(Buffer.from(await apk.arrayBuffer()), github.apk);
   assert.match(apk.headers.get('content-disposition')!, /com\.shop\.two-1\.0\.1\.apk/);
+  // Sharing: works without a login, reveals little, and stops when turned off.
+  assert.equal((await call('GET', `/api/projects/${p.id}`)).body.shareToken, null);
+  const { shareToken } = (await call('POST', `/api/projects/${p.id}/share`)).body;
+  const visitor = { cookie: '' };
+  const shared = await call('GET', `/api/shared/${shareToken}`, undefined, visitor);
+  assert.deepEqual(Object.keys(shared.body).sort(), ['apkSize', 'appName', 'iconUrl', 'primaryColor', 'versionName']);
+  assert.equal((await call('GET', `/api/shared/${shareToken}/apk`, undefined, visitor)).status, 200);
+  assert.equal((await call('POST', `/api/projects/${p.id}/share`, undefined, visitor)).status, 401);
+  await call('DELETE', `/api/projects/${p.id}/share`);
+  assert.equal((await call('GET', `/api/shared/${shareToken}/apk`, undefined, visitor)).status, 404);
+  assert.equal((await call('GET', '/api/shared/null', undefined, visitor)).status, 404);
+  assert.notEqual((await call('POST', `/api/projects/${p.id}/share`)).body.shareToken, shareToken);
+
   await call('DELETE', `/api/projects/${p.id}`);
   assert.ok(github.calls.includes('DELETE /artifacts/99'));
 });

@@ -51,6 +51,15 @@ test('generates separate projects that do not share values', () => {
   assert.throws(() => generate(validate(base), join(dir, 'two')), /already exists/);
 });
 
+test('only declares the permissions that were turned on', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'w2a-'));
+  const manifest = (name) => readFileSync(join(dir, name, 'app/src/main/AndroidManifest.xml'), 'utf8');
+  generate(validate(base), join(dir, 'none'));
+  assert.deepEqual(manifest('none').match(/android\.permission\.\w+/g), ['android.permission.INTERNET']);
+  generate(validate({ ...base, allowCamera: true, allowLocation: true, appLock: true }), join(dir, 'all'));
+  for (const p of ['CAMERA', 'ACCESS_FINE_LOCATION', 'USE_BIOMETRIC']) assert.match(manifest('all'), new RegExp(p));
+});
+
 test('reads both kinds of workflow input', () => {
   const config = Buffer.from(JSON.stringify(base)).toString('base64');
   assert.deepEqual(readConfig({ inputs: { config } }), base);

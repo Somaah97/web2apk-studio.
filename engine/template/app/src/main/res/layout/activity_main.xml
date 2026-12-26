@@ -93,4 +93,51 @@
             android:layout_marginTop="32dp"
             android:indeterminateTint="@color/on_splash" />
     </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/lock_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/splash"
+        android:clickable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="96dp"
+            android:layout_height="96dp"
+            android:contentDescription="@string/app_name"
+            android:src="@mipmap/ic_launcher" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/lock_title"
+            android:textColor="@color/on_splash"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/lock_body"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="24dp"
+            android:gravity="center"
+            android:text="@string/lock_body"
+            android:textColor="@color/on_splash"
+            android:textSize="16sp" />
+
+        <Button
+            android:id="@+id/lock_open"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:backgroundTint="@color/primary"
+            android:minWidth="160dp"
+            android:text="@string/lock_open"
+            android:textColor="@color/on_primary" />
+    </LinearLayout>
 </FrameLayout>

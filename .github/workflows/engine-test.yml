@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - run: node --test engine/test/prepare.test.mjs
@@ -34,6 +34,11 @@ jobs:
         run: |
           engine/sign.sh "$RUNNER_TEMP/project" "$RUNNER_TEMP/out"
           echo "::notice title=apk::$(cat "$RUNNER_TEMP/out/result.json")"
+      - name: Build and sign the app with every feature on
+        run: |
+          node engine/prepare.mjs engine/test/features.json "$RUNNER_TEMP/project2"
+          gradle -p "$RUNNER_TEMP/project2" :app:assembleRelease --no-daemon --console=plain
+          engine/sign.sh "$RUNNER_TEMP/project2" "$RUNNER_TEMP/out2"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -46,7 +51,8 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: engine/test/emulator.sh "$RUNNER_TEMP/out/app.apk" com.web2apk.sample "$RUNNER_TEMP/shots"
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          script: engine/test/emulator.sh "$RUNNER_TEMP/out/app.apk" com.web2apk.sample "$RUNNER_TEMP/shots" "$RUNNER_TEMP/out2/app.apk"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -56,6 +56,13 @@ const MIGRATIONS = [
   create unique index builds_one_active on builds (project_id)
     where status in ('queued', 'preparing', 'building', 'signing');
   `,
+  `
+  alter table projects
+    add column allow_camera boolean not null default false,
+    add column allow_location boolean not null default false,
+    add column app_lock boolean not null default false,
+    add column share_token text unique;
+  `,
 ];
 
 @Injectable()

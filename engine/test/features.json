@@ -1,0 +1,9 @@
+{
+  "websiteUrl": "https://web2apk-studio.onrender.com/device-check.html",
+  "appName": "Features",
+  "packageId": "com.web2apk.features",
+  "versionCode": 1,
+  "appLock": true,
+  "allowCamera": true,
+  "allowLocation": true
+}

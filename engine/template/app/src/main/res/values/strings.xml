@@ -6,4 +6,9 @@
     <string name="download_started">بدأ التنزيل</string>
     <string name="download_unsupported">هذا النوع من التنزيل غير مدعوم داخل التطبيق</string>
     <string name="no_app">لا يوجد تطبيق مناسب لفتح هذا الرابط</string>
+    <string name="lock_title">التطبيق مقفل</string>
+    <string name="lock_body">افتحه ببصمتك أو برمز قفل جوالك.</string>
+    <string name="lock_open">فتح التطبيق</string>
+    <string name="lock_missing">جوالك ما عليه قفل شاشة. فعّل رمزًا أو بصمة من إعدادات الجوال ثم حاول مرة أخرى.</string>
+    <string name="lock_settings">إعدادات الأمان</string>
 </resources>

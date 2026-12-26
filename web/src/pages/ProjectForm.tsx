@@ -1,8 +1,9 @@
 import { ImageUp, Link2, Trash2 } from 'lucide-react';
-import { ChangeEvent, FormEvent, ReactNode, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { api, ApiError, Orientation, ProjectWithBuilds, SiteCheck, useData } from '../api';
 import { AppIcon, Button, Card, Loading, Notice } from '../ui/kit';
+import { drawGlyph, IconPicker } from '../ui/IconPicker';
 import { PhonePreview } from '../ui/PhonePreview';
 
 const input = 'min-h-11 w-full rounded-xl border bg-page px-3';
@@ -34,6 +35,9 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     splashColor: project?.splashColor ?? '#FFFFFF',
     splashText: project?.splashText ?? '',
     darkMode: project?.darkMode ?? false,
+    allowCamera: project?.allowCamera ?? false,
+    allowLocation: project?.allowLocation ?? false,
+    appLock: project?.appLock ?? false,
     orientation: project?.orientation ?? ('auto' as Orientation),
   });
   // undefined: keep what is saved. null: use the default icon.
@@ -42,6 +46,16 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ message: string; field?: string } | null>(null);
+  const [glyph, setGlyph] = useState<string | null>(null);
+  // Redrawn when the app color changes, so the glyph always stands out from it.
+  useEffect(() => {
+    if (!glyph) return;
+    let current = true;
+    void drawGlyph(glyph, form.primaryColor).then((image) => current && setIcon(image));
+    return () => {
+      current = false;
+    };
+  }, [glyph, form.primaryColor]);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const shownIcon = icon === undefined ? (project?.iconUrl ?? null) : icon;
@@ -85,6 +99,7 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     if (file.size > 2 * 1024 * 1024) return setError({ field: 'icon', message: 'حجم الأيقونة لازم يكون أقل من 2 ميجابايت' });
     const reader = new FileReader();
     reader.onload = () => {
+      setGlyph(null);
       setIcon(reader.result as string);
       setError(null);
     };
@@ -116,6 +131,16 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     </Field>
   );
 
+  const toggle = (key: 'darkMode' | 'appLock' | 'allowCamera' | 'allowLocation', label: string, hint: string) => (
+    <label className="flex cursor-pointer items-start gap-3">
+      <input type="checkbox" className="mt-1.5 size-5 shrink-0 accent-brand" checked={form[key]} onChange={(e) => set(key, e.target.checked)} />
+      <span>
+        <span className="font-semibold">{label}</span>
+        <span className="block text-sm text-muted">{hint}</span>
+      </span>
+    </label>
+  );
+
   return (
     <form onSubmit={submit} noValidate>
       <h1 className="mb-6">{project ? 'تعديل بيانات التطبيق' : 'إنشاء تطبيق جديد'}</h1>
@@ -145,7 +170,7 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
                   <ImageUp className="size-5" aria-hidden /> رفع صورة
                 </Button>
                 {shownIcon && (
-                  <Button variant="plain" onClick={() => setIcon(null)}>
+                  <Button variant="plain" onClick={() => { setGlyph(null); setIcon(null); }}>
                     <Trash2 className="size-5" aria-hidden /> الأيقونة الافتراضية
                   </Button>
                 )}
@@ -153,6 +178,8 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
               <p role={fieldError('icon') ? 'alert' : undefined} className={`mt-2 text-sm ${fieldError('icon') ? 'font-medium text-bad' : 'text-muted'}`}>
                 {fieldError('icon') ?? 'صورة مربعة PNG أو JPG أو WebP، أقل من 2 ميجابايت'}
               </p>
+              <p className="mt-4 mb-2 font-semibold">أو اختر أيقونة جاهزة</p>
+              <IconPicker color={form.primaryColor} value={glyph} onPick={(name) => { setGlyph(name); setError(null); }} />
             </div>
           </Card>
 
@@ -176,13 +203,14 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
                 ))}
               </div>
             </fieldset>
-            <label className="flex cursor-pointer items-start gap-3">
-              <input type="checkbox" className="mt-1.5 size-5 accent-brand" checked={form.darkMode} onChange={(e) => set('darkMode', e.target.checked)} />
-              <span>
-                <span className="font-semibold">الوضع الداكن</span>
-                <span className="block text-sm text-muted">يتبع إعداد الجوال، ويشتغل فقط إذا كان موقعك نفسه يدعم الوضع الداكن.</span>
-              </span>
-            </label>
+            {toggle('darkMode', 'الوضع الداكن', 'يتبع إعداد الجوال، ويشتغل فقط إذا كان موقعك نفسه يدعم الوضع الداكن.')}
+          </Card>
+
+          <Card className="space-y-5">
+            <h2>مميزات التطبيق</h2>
+            {toggle('appLock', 'قفل بالبصمة أو الرمز', 'يطلب بصمة الجوال أو رمز قفل الشاشة عند الفتح، وبعد 30 ثانية من الخروج. يحتاج جوالًا عليه قفل شاشة.')}
+            {toggle('allowCamera', 'الكاميرا', 'للتصوير ومسح الباركود إذا كان موقعك يستخدمها. الصوت غير مشمول.')}
+            {toggle('allowLocation', 'الموقع الجغرافي', 'للخرائط والتوصيل. الجوال يسأل المستخدم قبل ما يشارك موقعه.')}
           </Card>
 
           <Card>

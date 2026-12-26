@@ -1,24 +1,36 @@
 package studio.web2apk.shell
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -33,6 +45,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 
 @Suppress("DEPRECATION")
@@ -51,6 +64,15 @@ class MainActivity : Activity() {
     private var failed = false
     private var failedUrl: String? = null
 
+    private val allowCamera by lazy { resources.getBoolean(R.bool.allow_camera) }
+    private val allowLocation by lazy { resources.getBoolean(R.bool.allow_location) }
+    private val appLock by lazy { resources.getBoolean(R.bool.app_lock) }
+    private lateinit var lockView: View
+    private var authenticating = false
+    private var photoUri: Uri? = null
+    private val permissionCallbacks = mutableMapOf<Int, (Boolean) -> Unit>()
+    private var nextPermissionRequest = 100
+
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -64,6 +86,10 @@ class MainActivity : Activity() {
         splash = findViewById(R.id.splash)
         errorView = findViewById(R.id.error_view)
         progress = findViewById(R.id.progress)
+        lockView = findViewById(R.id.lock_view)
+        findViewById<Button>(R.id.lock_open).setOnClickListener { unlock() }
+        // Keeps the page out of screenshots and the recent apps list.
+        if (appLock) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
 
         Uri.parse(startUrl).host?.let { internalHosts.add(baseHost(it)) }
         setUpSystemBars()
@@ -127,7 +153,7 @@ class MainActivity : Activity() {
             // Locked down: the page gets no access to files or app content.
             allowFileAccess = false
             allowContentAccess = false
-            setGeolocationEnabled(false)
+            setGeolocationEnabled(allowLocation)
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             safeBrowsingEnabled = true
@@ -204,6 +230,97 @@ class MainActivity : Activity() {
         webView?.loadUrl(failedUrl ?: startUrl)
     }
 
+    /** Asks Android for a permission, or answers at once if it was already decided. */
+    private fun withPermission(vararg names: String, then: (Boolean) -> Unit) {
+        val granted = { names.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } }
+        if (granted()) return then(true)
+        val code = nextPermissionRequest++
+        permissionCallbacks[code] = { then(granted()) }
+        requestPermissions(names, code)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
+        permissionCallbacks.remove(code)?.invoke(true)
+    }
+
+    // --- App lock -------------------------------------------------------------------------
+
+    private fun showLock() {
+        closeFullscreen()
+        container.visibility = View.INVISIBLE
+        lockView.visibility = View.VISIBLE
+    }
+
+    private fun hideLock() {
+        locked = false
+        authenticating = false
+        container.visibility = View.VISIBLE
+        lockView.visibility = View.GONE
+    }
+
+    private fun unlock() {
+        if (authenticating) return
+        val body = findViewById<TextView>(R.id.lock_body)
+        val button = findViewById<Button>(R.id.lock_open)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (!keyguard.isDeviceSecure) {
+            body.setText(R.string.lock_missing)
+            button.setText(R.string.lock_settings)
+            button.setOnClickListener {
+                button.setText(R.string.lock_open)
+                button.setOnClickListener { unlock() }
+                startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+            }
+            return
+        }
+        body.setText(R.string.lock_body)
+        authenticating = true
+        if (Build.VERSION.SDK_INT < 30) {
+            val intent = keyguard.createConfirmDeviceCredentialIntent(
+                getString(R.string.app_name),
+                getString(R.string.lock_body)
+            )
+            startActivityForResult(intent, REQUEST_UNLOCK)
+            return
+        }
+        BiometricPrompt.Builder(this)
+            .setTitle(getString(R.string.app_name))
+            .setSubtitle(getString(R.string.lock_body))
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+            .authenticate(
+                CancellationSignal(),
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
+                        hideLock()
+
+                    override fun onAuthenticationError(code: Int, message: CharSequence) {
+                        authenticating = false
+                    }
+                }
+            )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!appLock) return
+        val away = SystemClock.elapsedRealtime() - leftAt
+        if (!authenticating && leftAt > 0 && away > RELOCK_AFTER_MS) locked = true
+        if (locked) {
+            showLock()
+            if (!authenticating) unlock()
+        }
+    }
+
+    override fun onStop() {
+        leftAt = SystemClock.elapsedRealtime()
+        super.onStop()
+    }
+
     private fun closeFullscreen() {
         customView?.let { root.removeView(it) }
         customView = null
@@ -271,8 +388,29 @@ class MainActivity : Activity() {
             progress.visibility = if (value < 100 && !failed) View.VISIBLE else View.GONE
         }
 
-        // Camera, microphone and similar are not granted to the page.
-        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+        // Only the camera, only for the app's own site, and only if the project turned it on.
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val camera = PermissionRequest.RESOURCE_VIDEO_CAPTURE
+            if (!allowCamera || camera !in request.resources || !isInternal(request.origin)) {
+                return request.deny()
+            }
+            withPermission(Manifest.permission.CAMERA) { granted ->
+                if (granted) request.grant(arrayOf(camera)) else request.deny()
+            }
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String,
+            callback: GeolocationPermissions.Callback
+        ) {
+            if (!allowLocation || !isInternal(Uri.parse(origin))) {
+                return callback.invoke(origin, false, false)
+            }
+            withPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) { granted -> callback.invoke(origin, granted, false) }
+        }
 
         override fun onShowFileChooser(
             view: WebView,
@@ -281,12 +419,36 @@ class MainActivity : Activity() {
         ): Boolean {
             fileCallback?.onReceiveValue(null)
             fileCallback = callback
-            return try {
-                startActivityForResult(params.createIntent(), REQUEST_FILE)
-                true
+            val wantsImages = params.acceptTypes.all {
+                it.isBlank() || it.startsWith("image/") || it == "*/*" || it.startsWith(".")
+            }
+            if (allowCamera && wantsImages && Build.VERSION.SDK_INT >= 29) {
+                withPermission(Manifest.permission.CAMERA) { granted -> openChooser(params, granted) }
+            } else {
+                openChooser(params, false)
+            }
+            return true
+        }
+
+        private fun openChooser(params: FileChooserParams, withCamera: Boolean) {
+            val chooser = Intent.createChooser(params.createIntent(), null)
+            if (withCamera) {
+                photoUri = contentResolver.insert(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    ContentValues().apply {
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    }
+                )
+                val camera = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                    .putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera))
+            }
+            try {
+                startActivityForResult(chooser, REQUEST_FILE)
             } catch (_: ActivityNotFoundException) {
+                fileCallback?.onReceiveValue(null)
                 fileCallback = null
-                false
             }
         }
 
@@ -311,10 +473,24 @@ class MainActivity : Activity() {
             fileCallback = null
             return
         }
+        if (requestCode == REQUEST_UNLOCK) {
+            authenticating = false
+            if (resultCode == RESULT_OK) hideLock()
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun pickedFiles(resultCode: Int, data: Intent?): Array<Uri>? {
+        val photo = photoUri
+        photoUri = null
+        if (photo != null) {
+            // The camera app writes into our entry and returns no data of its own.
+            if (resultCode == RESULT_OK && data?.data == null && data?.clipData == null) {
+                return arrayOf(photo)
+            }
+            contentResolver.delete(photo, null, null)
+        }
         val clip = data?.clipData
         if (resultCode == RESULT_OK && clip != null) {
             return Array(clip.itemCount) { clip.getItemAt(it).uri }
@@ -325,7 +501,9 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val web = webView
-        if (customView != null) {
+        if (lockView.visibility == View.VISIBLE) {
+            moveTaskToBack(true)
+        } else if (customView != null) {
             closeFullscreen()
         } else if (web != null && web.canGoBack()) {
             errorView.visibility = View.GONE
@@ -363,6 +541,12 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_FILE = 1
+        const val REQUEST_UNLOCK = 2
+        const val RELOCK_AFTER_MS = 30_000L
+
+        // Shared by the whole process, so turning the phone does not ask again.
+        var locked = true
+        var leftAt = 0L
         val EXTERNAL_SCHEMES =
             setOf("https", "http", "tel", "mailto", "sms", "whatsapp", "geo", "market")
     }

@@ -33,6 +33,10 @@ export interface Project {
   splashText: string;
   darkMode: boolean;
   orientation: Orientation;
+  allowCamera: boolean;
+  allowLocation: boolean;
+  appLock: boolean;
+  shareToken: string | null;
   lastVersion: number;
   createdAt: string;
   updatedAt: string;

@@ -14,6 +14,9 @@ export interface BuildConfig {
   splashText: string;
   darkMode: boolean;
   orientation: string;
+  allowCamera: boolean;
+  allowLocation: boolean;
+  appLock: boolean;
 }
 
 export interface EngineState {

@@ -80,8 +80,51 @@ check retry_recovers retry_until_open
 
 adb shell input keyevent BACK
 check back_exits_on_first_page not_in_front "$pkg"
+# --- App lock, camera and location, in a second app -------------------------------------
+if [ -n "${4:-}" ]; then
+  pkg=com.web2apk.features
+  adb install -r "$4"
+  # Free hosting sleeps; wake the test page before opening it.
+  curl -s -o /dev/null --retry 8 --retry-all-errors --max-time 90 https://web2apk-studio.onrender.com/device-check.html
+  type_pin() { sleep 2; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; }
+  hidden() { ! screen | grep -q "CAMERA"; }
+
+  launch
+  check lock_without_phone_pin_explains wait_for "إعدادات الأمان"
+  check lock_hides_page hidden
+  adb shell am force-stop "$pkg"
+  adb shell locksettings set-pin 1234
+  launch
+  sleep 3
+  adb shell input keyevent BACK
+  check lock_cancel_stays_locked wait_for "التطبيق مقفل"
+  check lock_cancel_hides_page hidden
+  tap "فتح التطبيق"
+  type_pin
+  check lock_opens_with_pin wait_for "CAMERA"
+
+  tap "CAMERA"
+  check camera_asks_first wait_for "While using the app"
+  tap "While using the app"
+  check camera_works wait_for "CAMERA_OK"
+  adb emu geo fix 46.6753 24.7136 >/dev/null
+  tap "LOCATION"
+  check location_asks_first wait_for "While using the app"
+  tap "While using the app"
+  for _ in 1 2 3 4 5; do adb emu geo fix 46.6753 24.7136 >/dev/null; sleep 2; done
+  check location_works wait_for "LOCATION_OK"
+
+  adb shell input keyevent HOME; sleep 5; launch
+  check no_lock_after_short_break wait_for "CAMERA"
+  adb shell input keyevent HOME; sleep 35; launch; sleep 3
+  check locks_after_long_break hidden
+  type_pin
+  check opens_again wait_for "CAMERA"
+  adb shell locksettings clear --old 1234
+fi
+
 adb logcat -d -b crash > "$shots/crash.txt"
-if grep -q "$pkg" "$shots/crash.txt"; then
+if grep -q "com.web2apk" "$shots/crash.txt"; then
   echo "::error title=emulator::FAIL app crashed"
   failures=$((failures + 1))
 fi

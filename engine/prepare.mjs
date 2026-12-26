@@ -81,6 +81,9 @@ export function validate(raw) {
     primaryColor: color(raw.primaryColor ?? '#0F766E', 'primaryColor'),
     splashColor: color(raw.splashColor ?? raw.primaryColor ?? '#0F766E', 'splashColor'),
     darkMode: raw.darkMode === true,
+    allowCamera: raw.allowCamera === true,
+    allowLocation: raw.allowLocation === true,
+    appLock: raw.appLock === true,
   };
 }
 
@@ -118,6 +121,18 @@ export function generate(config, outDir) {
       `versionName=${config.versionName}\nscreenOrientation=${orientation}\n`,
   );
 
+  // An app only declares the permissions its project turned on.
+  const permissions = [
+    ...(config.allowCamera ? ['CAMERA'] : []),
+    ...(config.allowLocation ? ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION'] : []),
+    ...(config.appLock ? ['USE_BIOMETRIC'] : []),
+  ].map((name) => `<uses-permission android:name="android.permission.${name}" />`);
+  // Optional, so phones without the hardware can still install the app.
+  if (config.allowCamera) permissions.push('<uses-feature android:name="android.hardware.camera" android:required="false" />');
+  if (config.allowLocation) permissions.push('<uses-feature android:name="android.hardware.location.gps" android:required="false" />');
+  const manifest = join(outDir, 'app/src/main/AndroidManifest.xml');
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<!-- extra-permissions -->', permissions.join('\n    ')));
+
   const res = join(outDir, 'app/src/main/res');
   const strings = { app_name: config.appName, splash_text: config.splashText, start_url: config.websiteUrl };
   writeFileSync(
@@ -132,6 +147,9 @@ export function generate(config, outDir) {
         `    <color name="splash">${config.splashColor}</color>`,
         `    <color name="on_splash">${readableOn(config.splashColor)}</color>`,
         `    <bool name="dark_mode">${config.darkMode}</bool>`,
+        `    <bool name="allow_camera">${config.allowCamera}</bool>`,
+        `    <bool name="allow_location">${config.allowLocation}</bool>`,
+        `    <bool name="app_lock">${config.appLock}</bool>`,
       ].join('\n'),
     ),
   );
