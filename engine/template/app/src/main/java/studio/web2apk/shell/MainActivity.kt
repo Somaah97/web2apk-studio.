@@ -3,6 +3,7 @@ package studio.web2apk.shell
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
@@ -39,6 +40,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -47,6 +49,7 @@ import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 
 @Suppress("DEPRECATION")
 class MainActivity : Activity() {
@@ -58,7 +61,12 @@ class MainActivity : Activity() {
     private lateinit var progress: ProgressBar
     private var webView: WebView? = null
 
-    private val startUrl by lazy { getString(R.string.start_url) }
+    private lateinit var startUrl: String
+    private val live by lazy { LiveUpdates(this) }
+    private val bridge by lazy { PageBridge(this) }
+    private val siteFiles by lazy { SiteFiles(assets) }
+    private var liveNow = JSONObject()
+    private var dialog: AlertDialog? = null
     private val internalHosts = mutableSetOf<String>()
     private var firstPageShown = false
     private var failed = false
@@ -91,16 +99,99 @@ class MainActivity : Activity() {
         // Keeps the page out of screenshots and the recent apps list.
         if (appLock) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
 
+        liveNow = live.saved()
+        startUrl = addressFrom(liveNow)
         Uri.parse(startUrl).host?.let { internalHosts.add(baseHost(it)) }
         setUpSystemBars()
         findViewById<Button>(R.id.retry).setOnClickListener { retry() }
+
+        findViewById<View>(R.id.share_button).apply {
+            // Packed pages have no address that would open for someone else.
+            val online = Uri.parse(startUrl).host != SiteFiles.HOST
+            if (online && resources.getBoolean(R.bool.share_button)) visibility = View.VISIBLE
+            setOnClickListener {
+                val web = webView ?: return@setOnClickListener
+                bridge.share(web.title.orEmpty(), listOf(web.title.orEmpty(), web.url.orEmpty()))
+            }
+        }
 
         createWebView()
         val restored = savedInstanceState?.let { webView?.restoreState(it) }
         if (restored == null) webView?.loadUrl(startUrl)
 
+        showBanner()
         // Never leave the user stuck behind the splash on a very slow page.
         handler.postDelayed({ hideSplash() }, 12_000)
+    }
+
+    // --- Remote updates -------------------------------------------------------------------
+
+    private fun addressFrom(json: JSONObject): String {
+        val url = json.optString("url")
+        return if (url.startsWith("https://")) url else getString(R.string.start_url)
+    }
+
+    private fun checkForUpdates() = live.refresh { json ->
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            liveNow = json
+            showBanner()
+            showMessage()
+            // A new address is used from the next start, or now if the old one does not open.
+            val address = addressFrom(json)
+            if (address != startUrl && errorView.visibility == View.VISIBLE) {
+                failedUrl = null
+                recreate()
+            }
+        }
+    }
+
+    private fun showBanner() {
+        val banner = findViewById<View>(R.id.banner)
+        val data = liveNow.optJSONObject("banner")
+        val id = data?.optString("id").orEmpty()
+        if (data == null || data.isNull("text") || live.isDismissed(id)) {
+            banner.visibility = View.GONE
+            return
+        }
+        val color = try {
+            Color.parseColor(data.optString("color"))
+        } catch (_: IllegalArgumentException) {
+            getColor(R.color.primary)
+        }
+        val ink = if (Color.luminance(color) > 0.179f) Color.BLACK else Color.WHITE
+        val text = findViewById<TextView>(R.id.banner_text)
+        val close = findViewById<TextView>(R.id.banner_close)
+        banner.setBackgroundColor(color)
+        text.setTextColor(ink)
+        close.setTextColor(ink)
+        text.text = data.optString("text")
+        text.setOnClickListener { follow(data) }
+        close.setOnClickListener {
+            live.dismiss(id)
+            banner.visibility = View.GONE
+        }
+        banner.visibility = View.VISIBLE
+    }
+
+    private fun showMessage() {
+        val data = liveNow.optJSONObject("message") ?: return
+        val id = data.optString("id")
+        if (live.isDismissed(id) || dialog?.isShowing == true) return
+        if (lockView.visibility == View.VISIBLE || isFinishing) return
+        live.dismiss(id)
+        dialog = AlertDialog.Builder(this)
+            .setTitle(data.optString("title"))
+            .setMessage(data.optString("body"))
+            .setPositiveButton(data.optString("button")) { _, _ -> follow(data) }
+            .show()
+    }
+
+    private fun follow(data: JSONObject) {
+        val link = data.optString("link")
+        if (data.isNull("link") || !link.startsWith("https://")) return
+        val uri = Uri.parse(link)
+        if (isInternal(uri)) webView?.loadUrl(link) else openExternally(uri)
     }
 
     private fun setUpSystemBars() {
@@ -160,6 +251,9 @@ class MainActivity : Activity() {
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
 
+        Uri.parse(startUrl).host?.let {
+            bridge.install(web, baseHost(it), resources.getBoolean(R.bool.tap_vibration))
+        }
         web.webViewClient = Client()
         web.webChromeClient = Chrome()
         web.setDownloadListener { url, userAgent, disposition, mime, _ ->
@@ -247,6 +341,7 @@ class MainActivity : Activity() {
 
     private fun showLock() {
         closeFullscreen()
+        dialog?.dismiss()
         container.visibility = View.INVISIBLE
         lockView.visibility = View.VISIBLE
     }
@@ -256,6 +351,7 @@ class MainActivity : Activity() {
         authenticating = false
         container.visibility = View.VISIBLE
         lockView.visibility = View.GONE
+        showMessage()
     }
 
     private fun unlock() {
@@ -307,13 +403,17 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (!appLock) return
+        if (!appLock) {
+            showMessage()
+            return checkForUpdates()
+        }
         val away = SystemClock.elapsedRealtime() - leftAt
         if (!authenticating && leftAt > 0 && away > RELOCK_AFTER_MS) locked = true
         if (locked) {
             showLock()
             if (!authenticating) unlock()
         }
+        checkForUpdates()
     }
 
     override fun onStop() {
@@ -329,6 +429,12 @@ class MainActivity : Activity() {
     }
 
     private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest
+        ): WebResourceResponse? =
+            if (request.url.host == SiteFiles.HOST) siteFiles.respond(request.url) else null
+
         override fun shouldOverrideUrlLoading(
             view: WebView,
             request: WebResourceRequest
@@ -531,6 +637,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        dialog?.dismiss()
         webView?.let {
             container.removeView(it)
             it.destroy()

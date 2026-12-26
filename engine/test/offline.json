@@ -1,0 +1,8 @@
+{
+  "websiteUrl": "https://appassets.androidplatform.net/index.html",
+  "appName": "Offline",
+  "packageId": "com.web2apk.offline",
+  "versionCode": 1,
+  "tapVibration": true,
+  "liveUrl": "https://web2apk-studio.onrender.com/live-sample.json"
+}

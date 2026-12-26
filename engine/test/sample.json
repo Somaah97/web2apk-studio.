@@ -7,5 +7,6 @@
   "splashColor": "#F8FAFC",
   "splashText": "أهلًا \"بك\" 100% @string/x",
   "orientation": "portrait",
-  "darkMode": true
+  "darkMode": true,
+  "shareButton": true
 }

@@ -1,5 +1,6 @@
 // Turns a validated project config into a standalone Android project.
 // Usage: node prepare.mjs <workflow event json | config json> <new output dir>
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
@@ -29,6 +30,11 @@ const text = (value, name, max) => {
 const color = (value, name) => {
   if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) fail(`${name} must be #RRGGBB`);
   return value.toUpperCase();
+};
+
+const httpsUrl = (value, name) => {
+  if (typeof value !== 'string' || !URL.canParse(value) || new URL(value).protocol !== 'https:') fail(name);
+  return new URL(value).href;
 };
 
 export function validate(raw) {
@@ -84,6 +90,10 @@ export function validate(raw) {
     allowCamera: raw.allowCamera === true,
     allowLocation: raw.allowLocation === true,
     appLock: raw.appLock === true,
+    shareButton: raw.shareButton === true,
+    tapVibration: raw.tapVibration === true,
+    liveUrl: raw.liveUrl ? httpsUrl(raw.liveUrl, 'liveUrl') : '',
+    site: raw.site ? { url: httpsUrl(raw.site.url, 'site'), sha256: String(raw.site.sha256) } : null,
   };
 }
 
@@ -134,7 +144,7 @@ export function generate(config, outDir) {
   writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<!-- extra-permissions -->', permissions.join('\n    ')));
 
   const res = join(outDir, 'app/src/main/res');
-  const strings = { app_name: config.appName, splash_text: config.splashText, start_url: config.websiteUrl };
+  const strings = { app_name: config.appName, splash_text: config.splashText, start_url: config.websiteUrl, live_url: config.liveUrl };
   writeFileSync(
     join(res, 'values/generated.xml'),
     xml(
@@ -150,6 +160,8 @@ export function generate(config, outDir) {
         `    <bool name="allow_camera">${config.allowCamera}</bool>`,
         `    <bool name="allow_location">${config.allowLocation}</bool>`,
         `    <bool name="app_lock">${config.appLock}</bool>`,
+        `    <bool name="share_button">${config.shareButton}</bool>`,
+        `    <bool name="tap_vibration">${config.tapVibration}</bool>`,
       ].join('\n'),
     ),
   );
@@ -199,6 +211,24 @@ export function generate(config, outDir) {
   );
 }
 
+/** Downloads the packed pages from the platform and checks that they are the ones it sent. */
+export async function fetchSite(site, get = fetch) {
+  const response = await get(site.url, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
+  if (!response.ok) throw new Error(`Could not download the site files (${response.status})`);
+  const zip = Buffer.from(await response.arrayBuffer());
+  if (createHash('sha256').update(zip).digest('hex') !== site.sha256) throw new Error('The site files are damaged');
+  return zip;
+}
+
+export function addSite(zip, outDir) {
+  const assets = join(outDir, 'app/src/main/assets/site');
+  mkdirSync(assets, { recursive: true });
+  const file = join(outDir, 'site.zip');
+  writeFileSync(file, zip);
+  execFileSync('unzip', ['-q', file, '-d', assets]);
+  if (!existsSync(join(assets, 'index.html'))) throw new Error('The site files have no index.html');
+}
+
 // Accepts a GitHub event, whose inputs hold either a full config or the simple manual form.
 export function readConfig(json) {
   const inputs = json.inputs;
@@ -225,6 +255,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const config = validate(readConfig(JSON.parse(readFileSync(source, 'utf8'))));
     generate(config, out);
+    // SITE_ZIP lets tests use a local file.
+    if (process.env.SITE_ZIP) addSite(readFileSync(process.env.SITE_ZIP), out);
+    else if (config.site) addSite(await fetchSite(config.site), out);
     console.log(`Prepared ${config.packageId} version ${config.versionName}`);
   } catch (error) {
     console.error(`::error::${error.message}`);

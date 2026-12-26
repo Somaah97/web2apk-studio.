@@ -38,4 +38,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     lint { checkReleaseBuilds = false }
+    // The default skips folders that start with "_", which many site builders use.
+    androidResources { ignoreAssetsPattern = "!.svn:!.git:!.ds_store" }
+}
+
+dependencies {
+    implementation("androidx.webkit:webkit:1.12.1")
 }

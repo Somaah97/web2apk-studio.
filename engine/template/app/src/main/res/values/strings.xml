@@ -11,4 +11,6 @@
     <string name="lock_open">فتح التطبيق</string>
     <string name="lock_missing">جوالك ما عليه قفل شاشة. فعّل رمزًا أو بصمة من إعدادات الجوال ثم حاول مرة أخرى.</string>
     <string name="lock_settings">إعدادات الأمان</string>
+    <string name="share">مشاركة</string>
+    <string name="close">إغلاق</string>
 </resources>

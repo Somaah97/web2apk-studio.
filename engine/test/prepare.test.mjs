@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { androidString, generate, readConfig, validate } from '../prepare.mjs';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { addSite, androidString, fetchSite, generate, readConfig, validate } from '../prepare.mjs';
 
 const base = { websiteUrl: 'https://example.com', appName: 'App', packageId: 'com.a.b' };
 
@@ -55,9 +57,25 @@ test('only declares the permissions that were turned on', () => {
   const dir = mkdtempSync(join(tmpdir(), 'w2a-'));
   const manifest = (name) => readFileSync(join(dir, name, 'app/src/main/AndroidManifest.xml'), 'utf8');
   generate(validate(base), join(dir, 'none'));
-  assert.deepEqual(manifest('none').match(/android\.permission\.\w+/g), ['android.permission.INTERNET']);
+  assert.deepEqual(manifest('none').match(/android\.permission\.\w+/g), ['android.permission.INTERNET', 'android.permission.VIBRATE']);
   generate(validate({ ...base, allowCamera: true, allowLocation: true, appLock: true }), join(dir, 'all'));
   for (const p of ['CAMERA', 'ACCESS_FINE_LOCATION', 'USE_BIOMETRIC']) assert.match(manifest('all'), new RegExp(p));
+});
+
+test('packs site files only when they match what the platform sent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'w2a-'));
+  execFileSync('zip', ['-qr', join(dir, 's.zip'), '.'], { cwd: new URL('./site', import.meta.url).pathname });
+  const zip = readFileSync(join(dir, 's.zip'));
+  const get = async () => new Response(zip);
+  const url = 'https://a.com/f';
+  await assert.rejects(fetchSite({ url, sha256: 'x' }, get), /damaged/);
+  await assert.rejects(fetchSite({ url, sha256: 'x' }, async () => new Response('', { status: 404 })), /404/);
+  const sha256 = createHash('sha256').update(zip).digest('hex');
+  generate(validate({ ...base, site: { url, sha256 } }), join(dir, 'app'));
+  addSite(await fetchSite({ url, sha256 }, get), join(dir, 'app'));
+  assert.ok(existsSync(join(dir, 'app/app/src/main/assets/site/_lib/app.js')));
+  assert.throws(() => validate({ ...base, site: { url: 'file:///etc', sha256 } }), /Invalid/);
+  assert.throws(() => validate({ ...base, liveUrl: 'http://a.com' }), /Invalid/);
 });
 
 test('reads both kinds of workflow input', () => {

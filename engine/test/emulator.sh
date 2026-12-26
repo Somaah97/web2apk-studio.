@@ -58,6 +58,11 @@ launch
 check page_opens wait_for "Example Domain"
 check app_in_front in_front "$pkg"
 
+adb shell input tap $(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | awk -Fx '{ print $1 - 105, $2 - 235 }')
+check share_button_opens_sheet wait_for "example.com"
+adb shell input keyevent BACK; sleep 2
+launch
+
 # The only link on example.com points to another site, so it must leave the app.
 # It sits at the end of the page, so scroll down first.
 size=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
@@ -126,6 +131,31 @@ if [ -n "${4:-}" ]; then
   type_pin
   check opens_again wait_for "CAMERA"
   adb shell locksettings clear --old 1234
+fi
+
+# --- Pages packed in the app, sharing, and remote updates, in a third app ----------------
+if [ -n "${5:-}" ]; then
+  pkg=com.web2apk.offline
+  adb install -r "$5"
+  adb shell svc wifi disable; adb shell svc data disable; sleep 5
+  launch
+  check offline_app_opens_without_network wait_for "OFFLINE_READY"
+  tap "SHARE_NOW"
+  check page_share_opens_sheet wait_for "SHARED_TEXT"
+  if adb shell dumpsys vibrator_manager | grep -q "$pkg"; then echo "::notice title=emulator::PASS vibrates"; else echo "::error title=emulator::FAIL vibrates"; failures=$((failures + 1)); fi
+  adb shell input keyevent BACK; sleep 2
+  tap "ABOUT_PAGE"
+  check offline_second_page wait_for "ABOUT_OPENED"
+  adb shell am force-stop "$pkg"
+  adb shell svc wifi enable; adb shell svc data enable; sleep 15
+  launch
+  check remote_message_shows wait_for "MESSAGE_OK"
+  tap "تمام"
+  check remote_banner_shows wait_for "BANNER_OK"
+  adb shell am force-stop "$pkg"
+  launch; sleep 5
+  no_message() { local s; s=$(screen); grep -q "BANNER_OK" <<<"$s" && ! grep -q "MESSAGE_OK" <<<"$s"; }
+  check message_only_once no_message
 fi
 
 adb logcat -d -b crash > "$shots/crash.txt"
