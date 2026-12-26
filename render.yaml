@@ -1,0 +1,26 @@
+# Free hosting blueprint for https://render.com
+services:
+  - type: web
+    name: web2apk-studio
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: NODE_ENV
+        value: production
+      - key: GITHUB_REPO
+        value: 'Somaah97/web2apk-studio.' # the dot is part of the repository name
+      - key: SESSION_SECRET
+        generateValue: true
+      # Render asks for these three when you deploy.
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false

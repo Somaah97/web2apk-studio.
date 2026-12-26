@@ -1,0 +1,27 @@
+name: Platform test
+
+on:
+  push:
+    paths: ['server/**', 'web/**', 'package*.json', '.github/workflows/platform-test.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: w2a, POSTGRES_PASSWORD: w2a, POSTGRES_DB: w2a_test }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22', cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: npm test

@@ -1,0 +1,68 @@
+@import 'tailwindcss';
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --page: #f3f6f7;
+  --card: #ffffff;
+  --sunken: #eaeff1;
+  --ink: #14262d;
+  --muted: #536970;
+  --line: #d6dfe2;
+  --brand: #0b5c73;
+  --brand-ink: #ffffff;
+  --brand-soft: #dcecf0;
+  --ok: #17693f;
+  --ok-soft: #dcf1e5;
+  --bad: #a92f2a;
+  --bad-soft: #fbe5e3;
+  --busy: #875203;
+  --busy-soft: #fdeed3;
+  color-scheme: light;
+}
+.dark {
+  --page: #0e181c;
+  --card: #162329;
+  --sunken: #1f2f36;
+  --ink: #e6eef0;
+  --muted: #9db1b8;
+  --line: #2b3d45;
+  --brand: #74c3d9;
+  --brand-ink: #06212a;
+  --brand-soft: #1b3a45;
+  --ok: #7fd6a5;
+  --ok-soft: #173a29;
+  --bad: #f5a19b;
+  --bad-soft: #452221;
+  --busy: #f6c77c;
+  --busy-soft: #40300f;
+  color-scheme: dark;
+}
+@theme inline {
+  --font-sans: 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-busy: var(--busy);
+  --color-busy-soft: var(--busy-soft);
+}
+@layer base {
+  body { @apply bg-page text-ink font-sans antialiased; line-height: 1.7; }
+  button, a, input, select, textarea { @apply outline-offset-2 focus-visible:outline-2 focus-visible:outline-brand; }
+  button:not(:disabled) { cursor: pointer; }
+  h1 { @apply text-2xl font-bold; line-height: 1.4; }
+  h2 { @apply text-lg font-semibold; }
+  dialog::backdrop { background: rgb(5 15 20 / 0.55); }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

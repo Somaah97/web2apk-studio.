@@ -1,0 +1,213 @@
+import { Body, Controller, Delete, Get, Header, HttpCode, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Put, StreamableFile } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { CurrentUser, User } from '../auth/auth';
+import { BuildsService, publicBuild } from '../builds/builds';
+import { Db } from '../db.service';
+import { InputError, parse } from '../http';
+import { parseSiteUrl, SiteChecker } from '../site/site-checker';
+import { processIcon } from './icon';
+
+export interface ProjectRow {
+  id: string;
+  user_id: string;
+  app_name: string;
+  website_url: string;
+  package_id: string;
+  icon: Buffer | null;
+  icon_full_bleed: boolean;
+  primary_color: string;
+  splash_color: string;
+  splash_text: string;
+  dark_mode: boolean;
+  orientation: 'auto' | 'portrait' | 'landscape';
+  last_version: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+const RESERVED = new Set(
+  ('abstract assert boolean break byte case catch char class const continue default do double else enum extends ' +
+    'final finally float for goto if implements import instanceof int interface long native new package private ' +
+    'protected public return short static strictfp super switch synchronized this throw throws transient try void ' +
+    'volatile while true false null').split(' '),
+);
+
+export const validPackageId = (id: string) =>
+  id.length <= 100 &&
+  id.split('.').length >= 2 &&
+  id.split('.').every((part) => /^[a-z][a-z0-9_]*$/.test(part) && !RESERVED.has(part));
+
+const line = (max: number, empty: string, long: string) =>
+  z
+    .string(empty)
+    .transform((s) => s.normalize('NFC').trim())
+    .refine((s) => [...s].length <= max, long)
+    .refine((s) => !/[\p{Cc}\p{Cs}\p{Co}\p{Cn}\u2028\u2029]/u.test(s), 'النص فيه رموز غير مدعومة');
+const color = z.string('اختر اللون').regex(/^#[0-9a-fA-F]{6}$/, 'اللون غير صحيح').transform((c) => c.toUpperCase());
+
+const projectSchema = z.object({
+  websiteUrl: z.string('اكتب رابط الموقع').trim().min(1, 'اكتب رابط الموقع'),
+  appName: line(30, 'اكتب اسم التطبيق', 'اسم التطبيق طويل، الحد 30 حرف').refine((s) => s.length > 0, 'اكتب اسم التطبيق'),
+  packageId: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .refine((id) => id === '' || validPackageId(id), 'معرّف الحزمة غير صحيح، مثال: com.mystore.app')
+    .default(''),
+  // undefined keeps the current icon, null removes it.
+  icon: z.string().nullable().optional(),
+  primaryColor: color,
+  splashColor: color,
+  splashText: line(60, 'اكتب نص شاشة البداية', 'نص شاشة البداية طويل، الحد 60 حرف').default(''),
+  darkMode: z.boolean().default(false),
+  orientation: z.enum(['auto', 'portrait', 'landscape'], 'اختر اتجاه العرض').default('auto'),
+});
+
+const COLUMNS = `id, user_id, app_name, website_url, package_id, icon is not null as has_icon, primary_color, splash_color,
+  splash_text, dark_mode, orientation, last_version, created_at, updated_at`;
+type Listed = Omit<ProjectRow, 'icon'> & { has_icon: boolean };
+
+const publicProject = (p: Listed) => ({
+  id: p.id,
+  appName: p.app_name,
+  websiteUrl: p.website_url,
+  packageId: p.package_id,
+  iconUrl: p.has_icon ? `/api/projects/${p.id}/icon?v=${p.updated_at.getTime()}` : null,
+  primaryColor: p.primary_color,
+  splashColor: p.splash_color,
+  splashText: p.splash_text,
+  darkMode: p.dark_mode,
+  orientation: p.orientation,
+  lastVersion: p.last_version,
+  createdAt: p.created_at,
+  updatedAt: p.updated_at,
+});
+
+function rethrowDuplicate(error: unknown): never {
+  if ((error as { code?: string }).code === '23505') {
+    throw new InputError('معرّف الحزمة مستخدم في مشروع ثاني عندك', 'packageId');
+  }
+  throw error;
+}
+
+@Injectable()
+export class ProjectsService {
+  constructor(private readonly db: Db, private readonly sites: SiteChecker, private readonly builds: BuildsService) {}
+
+  async list(userId: string) {
+    const projects = await this.db.rows<Listed>(
+      `select ${COLUMNS} from projects where user_id = $1 order by updated_at desc`, [userId]);
+    const latest = await this.builds.latestPerProject(userId);
+    return projects.map((p) => ({ ...publicProject(p), latestBuild: latest.get(p.id) ?? null }));
+  }
+
+  private async row(userId: string, id: string) {
+    const project = await this.db.one<Listed>(`select ${COLUMNS} from projects where id = $1 and user_id = $2`, [id, userId]);
+    if (!project) throw new NotFoundException({ message: 'المشروع غير موجود' });
+    return project;
+  }
+
+  async get(userId: string, id: string) {
+    const project = await this.row(userId, id);
+    return { ...publicProject(project), builds: (await this.builds.forProject(id)).map(publicBuild) };
+  }
+
+  async icon(userId: string, id: string) {
+    const found = await this.db.one<{ icon: Buffer | null }>(
+      'select icon from projects where id = $1 and user_id = $2', [id, userId]);
+    if (!found?.icon) throw new NotFoundException();
+    return found.icon;
+  }
+
+  async create(userId: string, body: unknown) {
+    const input = parse(projectSchema, body);
+    const websiteUrl = parseSiteUrl(input.websiteUrl).href;
+    const icon = input.icon ? await processIcon(input.icon) : null;
+    await this.sites.check(websiteUrl);
+    const packageId = input.packageId || `com.web2apk.app${randomBytes(5).toString('hex')}`;
+    const created = await this.db
+      .one<{ id: string }>(
+        `insert into projects (user_id, app_name, website_url, package_id, icon, icon_full_bleed, primary_color,
+           splash_color, splash_text, dark_mode, orientation)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+        [userId, input.appName, websiteUrl, packageId, icon?.icon ?? null, icon?.fullBleed ?? false, input.primaryColor,
+          input.splashColor, input.splashText || input.appName, input.darkMode, input.orientation])
+      .catch(rethrowDuplicate);
+    return this.get(userId, created!.id);
+  }
+
+  async update(userId: string, id: string, body: unknown) {
+    const current = await this.row(userId, id);
+    const input = parse(projectSchema, body);
+    const websiteUrl = parseSiteUrl(input.websiteUrl).href;
+    const icon = input.icon ? await processIcon(input.icon) : null;
+    if (websiteUrl !== current.website_url) await this.sites.check(websiteUrl);
+    await this.db
+      .rows(
+        `update projects set app_name = $3, website_url = $4, package_id = $5, primary_color = $6, splash_color = $7,
+           splash_text = $8, dark_mode = $9, orientation = $10,
+           icon = case when $11 then $12 else icon end,
+           icon_full_bleed = case when $11 then $13 else icon_full_bleed end,
+           updated_at = now()
+         where id = $1 and user_id = $2`,
+        [id, userId, input.appName, websiteUrl, input.packageId || current.package_id, input.primaryColor, input.splashColor,
+          input.splashText || input.appName, input.darkMode, input.orientation,
+          input.icon !== undefined, icon?.icon ?? null, icon?.fullBleed ?? false])
+      .catch(rethrowDuplicate);
+    return this.get(userId, id);
+  }
+
+  async remove(userId: string, id: string) {
+    await this.row(userId, id);
+    await this.builds.discardForProject(id);
+    await this.db.rows('delete from projects where id = $1 and user_id = $2', [id, userId]);
+  }
+}
+
+@Controller('api')
+export class ProjectsController {
+  constructor(private readonly projects: ProjectsService, private readonly sites: SiteChecker) {}
+
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('check-url')
+  @HttpCode(200)
+  checkUrl(@Body() body: unknown) {
+    return this.sites.check(parse(z.object({ url: z.string('اكتب رابط الموقع') }), body).url);
+  }
+
+  @Get('projects')
+  list(@CurrentUser() user: User) {
+    return this.projects.list(user.id);
+  }
+
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Post('projects')
+  create(@CurrentUser() user: User, @Body() body: unknown) {
+    return this.projects.create(user.id, body);
+  }
+
+  @Get('projects/:id')
+  get(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.projects.get(user.id, id);
+  }
+
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @Put('projects/:id')
+  update(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.projects.update(user.id, id, body);
+  }
+
+  @Delete('projects/:id')
+  @HttpCode(204)
+  remove(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return this.projects.remove(user.id, id);
+  }
+
+  @Get('projects/:id/icon')
+  @Header('Cache-Control', 'private, max-age=31536000, immutable')
+  async icon(@CurrentUser() user: User, @Param('id', ParseUUIDPipe) id: string) {
+    return new StreamableFile(await this.projects.icon(user.id, id), { type: 'image/webp' });
+  }
+}

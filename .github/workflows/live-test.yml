@@ -1,0 +1,51 @@
+name: Live test
+
+# The whole journey for real: the platform checks a site, starts a build on GitHub,
+# follows it, then downloads the APK.
+on:
+  push:
+    paths:
+      - server/src/builds/**
+      - server/test/live.ts
+      - .github/workflows/build-apk.yml
+      - .github/workflows/live-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: w2a, POSTGRES_PASSWORD: w2a, POSTGRES_DB: w2a }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22', cache: npm }
+      - run: npm ci
+      - run: npm run build -w server
+      - name: Build an app through the platform
+        env:
+          DATABASE_URL: postgres://w2a:w2a@localhost:5432/w2a
+          APP_PASSWORD: only-for-this-test
+          SESSION_SECRET: only-for-this-test-only-for-this-test
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_BRANCH: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          APK_OUT: ${{ runner.temp }}/app.apk
+        run: TEST_ICON=$(base64 -w0 server/test/icon.png) node server/dist/test/live.js
+      - name: Inspect the APK
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify "$RUNNER_TEMP/app.apk"
+          info=$("$tools/aapt2" dump badging "$RUNNER_TEMP/app.apk")
+          grep -q "package: name='com.web2apk.live' versionCode='1'" <<<"$info"
+          grep -q "application-label:'تجربة حية'" <<<"$info"
+          echo "::notice title=live::APK is signed and carries the right name and ID"
