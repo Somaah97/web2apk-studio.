@@ -1,0 +1,11 @@
+{
+  "websiteUrl": "https://example.com/",
+  "appName": "تجربة 'أ' & <ب>",
+  "packageId": "com.web2apk.sample",
+  "versionCode": 3,
+  "primaryColor": "#1D4ED8",
+  "splashColor": "#F8FAFC",
+  "splashText": "أهلًا \"بك\" 100% @string/x",
+  "orientation": "portrait",
+  "darkMode": true
+}

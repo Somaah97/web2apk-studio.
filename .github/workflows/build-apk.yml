@@ -1,0 +1,70 @@
+name: Build APK
+run-name: build ${{ inputs.build_id }}
+
+# The step names below are read by the server to show the build state.
+# Keep them in sync with server/src/builds/github-actions.engine.ts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      website_url:
+        description: 'رابط الموقع (https://...)'
+        required: false
+      app_name:
+        description: 'اسم التطبيق'
+        required: false
+      color:
+        description: 'اللون الرئيسي، مثل #0F766E (اختياري)'
+        required: false
+      build_id:
+        description: 'تعبئه المنصة تلقائيًا، اتركه كما هو'
+        default: manual
+      config:
+        description: 'تعبئه المنصة تلقائيًا، اتركه فاضي'
+        required: false
+
+permissions:
+  contents: write # only to keep the encrypted signing key as a release asset
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Inputs are read from the event file: never placed in a shell command or a log.
+      - name: Prepare project
+        run: node engine/prepare.mjs "$GITHUB_EVENT_PATH" "$RUNNER_TEMP/project"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Build APK
+        run: gradle -p "$RUNNER_TEMP/project" :app:assembleRelease --no-daemon --console=plain
+
+      - name: Sign APK
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: engine/sign.sh "$RUNNER_TEMP/project" "$RUNNER_TEMP/out"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: apk
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

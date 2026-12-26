@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+*.jks
+*.p12
+*.keystore
+*.apk
+engine/out/
+.gradle/
+local.properties
+*.log

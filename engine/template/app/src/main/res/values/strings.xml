@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="error_title">تعذّر فتح الصفحة</string>
+    <string name="error_body">تأكد من اتصالك بالإنترنت ثم حاول مرة أخرى.</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="download_started">بدأ التنزيل</string>
+    <string name="download_unsupported">هذا النوع من التنزيل غير مدعوم داخل التطبيق</string>
+    <string name="no_app">لا يوجد تطبيق مناسب لفتح هذا الرابط</string>
+</resources>
