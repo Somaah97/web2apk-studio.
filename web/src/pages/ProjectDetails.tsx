@@ -1,4 +1,4 @@
-import { Hammer, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Hammer, Pencil, Radio, RefreshCw, Trash2 } from 'lucide-react';
 import { ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, Build, formatDate, formatSize, isActive, ProjectWithBuilds, useData } from '../api';
@@ -67,7 +67,11 @@ export function ProjectDetails() {
         <AppIcon src={p.iconUrl} color={p.primaryColor} size={72} />
         <div className="min-w-0 flex-1 basis-52">
           <h1 className="break-words">{p.appName}</h1>
-          <a href={p.websiteUrl} target="_blank" rel="noreferrer" dir="ltr" className="inline-block max-w-full truncate text-brand underline">{p.websiteUrl}</a>
+          {p.websiteUrl ? (
+            <a href={p.websiteUrl} target="_blank" rel="noreferrer" dir="ltr" className="inline-block max-w-full truncate text-brand underline">{p.websiteUrl}</a>
+          ) : (
+            <p className="text-muted">يشتغل بدون إنترنت، {p.site?.fileCount === 1 ? 'ملف واحد' : `${p.site?.fileCount} ملفات`} ({formatSize(p.site?.size ?? 0)})</p>
+          )}
         </div>
         <Link to={`/projects/${p.id}/edit`} className={buttonClass('plain')}><Pencil className="size-5" aria-hidden /> تعديل البيانات</Link>
       </div>
@@ -103,6 +107,13 @@ export function ProjectDetails() {
         </div>
       </Card>
 
+      <Card className="space-y-3">
+        <h2>التحديث عن بُعد</h2>
+        <p className="text-muted">غيّر الرابط أو أظهر بانر أو رسالة في التطبيقات المثبتة، بدون إعادة بناء.</p>
+        {p.liveActive && <Notice tone="ok">فيه تحديث مفعّل حاليًا.</Notice>}
+        <Link to={`/projects/${p.id}/live`} className={buttonClass('plain')}><Radio className="size-5" aria-hidden /> فتح التحديث عن بُعد</Link>
+      </Card>
+
       <ShareCard project={p} ready={!!ready} onChange={reload} />
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
@@ -115,7 +126,7 @@ export function ProjectDetails() {
             <Row label="اتجاه العرض">{ORIENTATION[p.orientation]}</Row>
             <Row label="الوضع الداكن">{p.darkMode ? 'مفعّل' : 'غير مفعّل'}</Row>
             <Row label="المميزات">
-              {[p.appLock && 'القفل', p.allowCamera && 'الكاميرا', p.allowLocation && 'الموقع'].filter(Boolean).join('، ') || 'لا يوجد'}
+              {[p.appLock && 'القفل', p.allowCamera && 'الكاميرا', p.allowLocation && 'الموقع', p.shareButton && 'زر المشاركة', p.tapVibration && 'الاهتزاز'].filter(Boolean).join('، ') || 'لا يوجد'}
             </Row>
             <Row label="تاريخ الإنشاء">{formatDate(p.createdAt)}</Row>
             <Row label="آخر تعديل">{formatDate(p.updatedAt)}</Row>

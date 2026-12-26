@@ -1,7 +1,7 @@
-import { ImageUp, Link2, Trash2 } from 'lucide-react';
+import { FileArchive, Globe, ImageUp, Link2, Trash2 } from 'lucide-react';
 import { ChangeEvent, FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { api, ApiError, Orientation, ProjectWithBuilds, SiteCheck, useData } from '../api';
+import { api, ApiError, Orientation, ProjectWithBuilds, SiteCheck, uploadSite, useData, formatSize } from '../api';
 import { AppIcon, Button, Card, Loading, Notice } from '../ui/kit';
 import { drawGlyph, IconPicker } from '../ui/IconPicker';
 import { PhonePreview } from '../ui/PhonePreview';
@@ -28,6 +28,7 @@ export function EditProject() {
 export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
   const navigate = useNavigate();
   const [form, setForm] = useState({
+    source: (project && !project.websiteUrl ? 'files' : 'url') as 'url' | 'files',
     websiteUrl: project?.websiteUrl ?? '',
     appName: project?.appName ?? '',
     packageId: project?.packageId ?? '',
@@ -38,6 +39,8 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     allowCamera: project?.allowCamera ?? false,
     allowLocation: project?.allowLocation ?? false,
     appLock: project?.appLock ?? false,
+    shareButton: project?.shareButton ?? false,
+    tapVibration: project?.tapVibration ?? false,
     orientation: project?.orientation ?? ('auto' as Orientation),
   });
   // undefined: keep what is saved. null: use the default icon.
@@ -56,6 +59,10 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
       current = false;
     };
   }, [glyph, form.primaryColor]);
+  const [upload, setUpload] = useState<{ id?: string; fileCount: number; size: number } | null>(project?.site ?? null);
+  const [uploading, setUploading] = useState(false);
+  const siteInput = useRef<HTMLInputElement>(null);
+  const files = form.source === 'files';
   const fileInput = useRef<HTMLInputElement>(null);
 
   const shownIcon = icon === undefined ? (project?.iconUrl ?? null) : icon;
@@ -89,6 +96,21 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     }
   };
 
+  const pickSite = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) return setError({ field: 'site', message: 'حجم الملف لازم يكون أقل من 8 ميجابايت' });
+    setUploading(true);
+    setError(null);
+    try {
+      setUpload(await uploadSite(file));
+    } catch (err) {
+      setError({ field: 'site', message: (err as Error).message });
+    }
+    setUploading(false);
+  };
+
   const pickIcon = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -111,7 +133,9 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     setSaving(true);
     setError(null);
     try {
-      const saved = await api<ProjectWithBuilds>(project ? `/projects/${project.id}` : '/projects', project ? 'PUT' : 'POST', { ...form, icon });
+      const saved = await api<ProjectWithBuilds>(project ? `/projects/${project.id}` : '/projects', project ? 'PUT' : 'POST', {
+        ...form, icon, siteId: files ? upload?.id : undefined, shareButton: form.shareButton && !files,
+      });
       navigate(`/projects/${saved.id}`);
     } catch (err) {
       const { message, field } = err as ApiError;
@@ -131,7 +155,7 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
     </Field>
   );
 
-  const toggle = (key: 'darkMode' | 'appLock' | 'allowCamera' | 'allowLocation', label: string, hint: string) => (
+  const toggle = (key: 'darkMode' | 'shareButton' | 'tapVibration' | 'appLock' | 'allowCamera' | 'allowLocation', label: string, hint: string) => (
     <label className="flex cursor-pointer items-start gap-3">
       <input type="checkbox" className="mt-1.5 size-5 shrink-0 accent-brand" checked={form[key]} onChange={(e) => set(key, e.target.checked)} />
       <span>
@@ -148,7 +172,32 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
         <div className="space-y-6">
           <Card className="space-y-5">
             <h2>الموقع والتطبيق</h2>
-            <Field id="websiteUrl" label="رابط الموقع" error={fieldError('websiteUrl')} hint={'لازم يبدأ بـ \u2066https://\u2069'}>
+            <fieldset>
+              <legend className="mb-1 font-semibold">محتوى التطبيق</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {([['url', 'رابط موقع', Globe], ['files', 'ملف HTML بدون نت', FileArchive]] as const).map(([value, label, Icon]) => (
+                  <label key={value} className="flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-xl border border-line px-2 text-center font-medium has-checked:border-brand has-checked:bg-brand-soft has-checked:text-brand has-focus-visible:outline-2 has-focus-visible:outline-brand">
+                    <input type="radio" name="source" className="sr-only" checked={form.source === value} onChange={() => { set('source', value); setError(null); }} />
+                    <Icon className="size-5 shrink-0" aria-hidden /> {label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {files && (
+              <div>
+                <input ref={siteInput} type="file" accept=".html,.htm,.zip,text/html,application/zip" className="hidden" onChange={pickSite} aria-label="ملف التطبيق" />
+                <Button id="site" variant="plain" busy={uploading} onClick={() => siteInput.current?.click()}>
+                  {!uploading && <FileArchive className="size-5" aria-hidden />} {upload ? 'تغيير الملف' : 'رفع ملف HTML أو ZIP'}
+                </Button>
+                {upload && !uploading && (
+                  <div className="mt-3"><Notice tone="ok">الملف جاهز: {upload.fileCount === 1 ? 'ملف واحد' : `${upload.fileCount} ملفات`}، {formatSize(upload.size)}</Notice></div>
+                )}
+                <p role={fieldError('site') ? 'alert' : undefined} className={`mt-2 text-sm ${fieldError('site') ? 'font-medium text-bad' : 'text-muted'}`}>
+                  {fieldError('site') ?? 'صفحة HTML واحدة، أو ملف ZIP فيه index.html مع الصور والملفات. الحد 8 ميجابايت.'}
+                </p>
+              </div>
+            )}
+            {!files && <Field id="websiteUrl" label="رابط الموقع" error={fieldError('websiteUrl')} hint={'لازم يبدأ بـ \u2066https://\u2069'}>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input {...props('websiteUrl')} type="url" inputMode="url" dir="ltr" placeholder="https://example.com" autoComplete="url"
                   value={form.websiteUrl} onChange={(e) => set('websiteUrl', e.target.value)} />
@@ -156,8 +205,8 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
                   {!checking && <Link2 className="size-5" aria-hidden />} فحص الرابط
                 </Button>
               </div>
-            </Field>
-            {site && <Notice tone={site.warning ? 'busy' : 'ok'}>{site.warning ?? 'الموقع شغال وجاهز للتحويل.'}</Notice>}
+            </Field>}
+            {!files && site && <Notice tone={site.warning ? 'busy' : 'ok'}>{site.warning ?? 'الموقع شغال وجاهز للتحويل.'}</Notice>}
             <Field id="appName" label="اسم التطبيق" error={fieldError('appName')} hint="يظهر تحت الأيقونة في الجوال، والأفضل يكون قصير">
               <input {...props('appName')} maxLength={30} value={form.appName} onChange={(e) => set('appName', e.target.value)} />
             </Field>
@@ -209,6 +258,8 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
           <Card className="space-y-5">
             <h2>مميزات التطبيق</h2>
             {toggle('appLock', 'قفل بالبصمة أو الرمز', 'يطلب بصمة الجوال أو رمز قفل الشاشة عند الفتح، وبعد 30 ثانية من الخروج. يحتاج جوالًا عليه قفل شاشة.')}
+            {!files && toggle('shareButton', 'زر مشاركة', 'زر صغير فوق الصفحة يرسل رابط الصفحة المفتوحة لواتساب وغيره.')}
+            {toggle('tapVibration', 'اهتزاز عند الضغط', 'اهتزاز خفيف عند الضغط على الأزرار والروابط.')}
             {toggle('allowCamera', 'الكاميرا', 'للتصوير ومسح الباركود إذا كان موقعك يستخدمها. الصوت غير مشمول.')}
             {toggle('allowLocation', 'الموقع الجغرافي', 'للخرائط والتوصيل. الجوال يسأل المستخدم قبل ما يشارك موقعه.')}
           </Card>
@@ -225,7 +276,7 @@ export function ProjectForm({ project }: { project?: ProjectWithBuilds }) {
 
         </div>
         <Card className="xl:sticky xl:top-10 xl:row-span-2">
-          <PhonePreview {...form} icon={shownIcon} site={site && { url: site.finalUrl, framable: site.framable }} />
+          <PhonePreview {...form} icon={shownIcon} offline={files} site={site && { url: site.finalUrl, framable: site.framable }} />
         </Card>
         <div className="space-y-4">
           {error && !error.field && <Notice tone="bad">{error.message}</Notice>}

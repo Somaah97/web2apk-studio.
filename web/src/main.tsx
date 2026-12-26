@@ -12,6 +12,7 @@ import { api, ApiError } from './api';
 import { BuildDetails, Builds } from './pages/Builds';
 import { Dashboard } from './pages/Dashboard';
 import { Help } from './pages/Help';
+import { LiveSettings } from './pages/LiveSettings';
 import { Login } from './pages/Login';
 import { ProjectDetails } from './pages/ProjectDetails';
 import { EditProject, ProjectForm } from './pages/ProjectForm';
@@ -50,6 +51,7 @@ function App() {
         <Route path="projects" element={<Projects />} />
         <Route path="projects/:id" element={<ProjectDetails />} />
         <Route path="projects/:id/edit" element={<EditProject />} />
+        <Route path="projects/:id/live" element={<LiveSettings />} />
         <Route path="new" element={<ProjectForm />} />
         <Route path="builds" element={<Builds />} />
         <Route path="builds/:id" element={<BuildDetails />} />

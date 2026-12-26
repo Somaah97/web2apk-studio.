@@ -9,7 +9,7 @@ export const ProjectCard = ({ project: p }: { project: ProjectWithBuild }) => (
       <AppIcon src={p.iconUrl} color={p.primaryColor} />
       <span className="min-w-0">
         <span className="block truncate font-semibold">{p.appName}</span>
-        <bdi className="block truncate text-sm text-muted" dir="ltr">{new URL(p.websiteUrl).hostname}</bdi>
+        <bdi className="block truncate text-sm text-muted" dir="ltr">{p.websiteUrl ? new URL(p.websiteUrl).hostname : 'HTML'}</bdi>
       </span>
     </span>
     <span>

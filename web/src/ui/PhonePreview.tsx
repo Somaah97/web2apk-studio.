@@ -11,11 +11,12 @@ interface Props {
   primaryColor: string;
   splashColor: string;
   icon: string | null;
+  offline: boolean;
   /** Set once the link has been checked by the server. */
   site: { url: string; framable: boolean } | null;
 }
 
-export function PhonePreview({ appName, splashText, primaryColor, splashColor, icon, site }: Props) {
+export function PhonePreview({ appName, splashText, primaryColor, splashColor, icon, offline, site }: Props) {
   const [view, setView] = useState<View>('splash');
   const name = appName.trim() || 'اسم التطبيق';
   const onSplash = readableOn(splashColor);
@@ -43,7 +44,7 @@ export function PhonePreview({ appName, splashText, primaryColor, splashColor, i
           {view === 'site' && (
             <div className="flex h-full flex-col" style={{ background: primaryColor }}>
               <div className="h-7 shrink-0" />
-              {site?.framable ? (
+              {!offline && site?.framable ? (
                 <div className="relative flex-1 overflow-hidden bg-white" dir="ltr">
                   {/* Drawn at a real phone width, then scaled down to fit the frame. */}
                   <iframe key={site.url} title="معاينة الموقع" src={site.url} referrerPolicy="no-referrer"
@@ -52,7 +53,9 @@ export function PhonePreview({ appName, splashText, primaryColor, splashColor, i
                 </div>
               ) : (
                 <div className="grid flex-1 place-items-center bg-white p-6 text-center text-sm text-slate-600">
-                  {site
+                  {offline
+                    ? 'صفحاتك بتكون داخل التطبيق نفسه. جرّبها بعد البناء على جهاز أندرويد.'
+                    : site
                     ? 'هذا الموقع يمنع عرضه داخل صفحات ثانية، فما نقدر نعاينه هنا. هذا ما يأثر على التطبيق نفسه.'
                     : 'اكتب رابط الموقع واضغط «فحص الرابط» عشان تظهر المعاينة.'}
                 </div>
