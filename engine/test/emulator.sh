@@ -111,11 +111,12 @@ if [ -n "${4:-}" ]; then
   tap "While using the app"
   check camera_works wait_for "CAMERA_OK"
   sleep 8 # the video closes by itself and the buttons move up
-  adb emu geo fix 46.6753 24.7136 >/dev/null
+  adb shell settings put secure location_mode 3
   tap "LOCATION"
   check location_asks_first wait_for "While using the app"
   tap "While using the app"
-  for _ in 1 2 3 4 5; do adb emu geo fix 46.6753 24.7136 >/dev/null; sleep 2; done
+  # GPS only answers while positions keep arriving, and slightly different ones count as new.
+  for i in $(seq 10 34); do adb emu geo fix "46.67$i" "24.71$i" >/dev/null; sleep 1; done
   check location_works wait_for "LOCATION_OK"
 
   adb shell input keyevent HOME; sleep 5; launch
