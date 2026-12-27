@@ -78,6 +78,8 @@ class MainActivity : Activity() {
     private val appLock by lazy { resources.getBoolean(R.bool.app_lock) }
     private lateinit var lockView: View
     private var authenticating = false
+    private var unlockPrompt: CancellationSignal? = null
+    private var promptClosedAt = 0L
     private var photoUri: Uri? = null
     private val permissionCallbacks = mutableMapOf<Int, (Boolean) -> Unit>()
     private var nextPermissionRequest = 100
@@ -387,6 +389,8 @@ class MainActivity : Activity() {
             startActivityForResult(intent, REQUEST_UNLOCK)
             return
         }
+        val cancel = CancellationSignal()
+        unlockPrompt = cancel
         BiometricPrompt.Builder(this)
             .setTitle(getString(R.string.app_name))
             .setSubtitle(getString(R.string.lock_body))
@@ -396,7 +400,7 @@ class MainActivity : Activity() {
             )
             .build()
             .authenticate(
-                CancellationSignal(),
+                cancel,
                 mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) =
@@ -404,6 +408,7 @@ class MainActivity : Activity() {
 
                     override fun onAuthenticationError(code: Int, message: CharSequence) {
                         authenticating = false
+                        promptClosedAt = SystemClock.elapsedRealtime()
                     }
                 }
             )
@@ -616,7 +621,9 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         val web = webView
         if (lockView.visibility == View.VISIBLE) {
-            moveTaskToBack(true)
+            // The press that closes the phone's prompt can also arrive here. It must not leave the app.
+            val justClosed = SystemClock.elapsedRealtime() - promptClosedAt < 1_000
+            if (authenticating) unlockPrompt?.cancel() else if (!justClosed) moveTaskToBack(true)
         } else if (customView != null) {
             closeFullscreen()
         } else if (web != null && web.canGoBack()) {
