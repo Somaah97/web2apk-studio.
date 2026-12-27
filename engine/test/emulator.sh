@@ -21,7 +21,7 @@ check() {
   if "$@"; then
     echo "::notice title=emulator::PASS $name"
   else
-    echo "::error title=emulator::FAIL $name | front: $(front) | screen: $(screen | grep -oE 'text="[^"]+"' | head -12 | tr '\n' ' ') | log: $(adb logcat -d -t 4000 | grep -E 'ActivityManager|ActivityTaskManager|WindowManager|AndroidRuntime' | grep -E "$pkg" | grep -E 'Kill|died|ANR|finish|START|crash|Exception|obscur' | tail -6 | cut -c1-260 | tr '\n' '~')"
+    echo "::error title=emulator::FAIL $name | front: $(front) | screen: $(screen | grep -oE 'text="[^"]+"' | head -12 | tr '\n' ' ') | events: $(adb logcat -d -b events | grep -E 'am_kill|am_proc_died|am_crash|am_anr|wm_finish_activity|wm_task_to_front|wm_task_moved|wm_set_resumed|am_proc_start' | tail -14 | cut -c1-170 | tr '\n' '~')"
     failures=$((failures + 1))
   fi
   adb exec-out screencap -p > "$shots/$name.png"
