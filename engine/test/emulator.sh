@@ -102,8 +102,10 @@ if [ -n "${4:-}" ]; then
   launch
   for _ in 1 2 3 4 5; do
     sleep 4
-    screen | grep -q "التطبيق مقفل" && break
-    adb shell input keyevent BACK
+    now=$(screen)
+    grep -q "التطبيق مقفل" <<<"$now" && break
+    # Only when the phone's own prompt is really showing: BACK on our lock screen leaves the app.
+    grep -q "افتحه ببصمتك" <<<"$now" && adb shell input keyevent BACK
   done
   check lock_cancel_stays_locked wait_for "التطبيق مقفل"
   check lock_cancel_hides_page hidden
