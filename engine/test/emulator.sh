@@ -76,6 +76,8 @@ if tap "More information|Learn more"; then
 else
   echo "::warning title=emulator::link not found, skipped"
 fi
+# The browser that opened keeps starting up and could come back over the app.
+adb shell pm disable-user --user 0 com.android.chrome >/dev/null
 
 adb shell am force-stop "$pkg"
 adb shell pm clear "$pkg" >/dev/null
