@@ -80,6 +80,7 @@ export interface Live {
   url: string;
   banner: { on: boolean; text: string; color: string; link: string };
   message: { on: boolean; title: string; body: string; button: string; link: string };
+  update: { on: boolean; notes: string; required: boolean };
 }
 
 export async function uploadSite(file: File) {

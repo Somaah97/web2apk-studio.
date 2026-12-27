@@ -17,6 +17,7 @@ export class FakeGitHub {
   conclusion: 'success' | 'failure' | null = null;
   failStep = 'Build APK';
   corrupt = false;
+  signing = 'temporary';
   apk = Buffer.from('PK fake apk bytes');
 
   constructor() {
@@ -32,7 +33,7 @@ export class FakeGitHub {
   }
 
   reset() {
-    Object.assign(this, { dispatched: [], calls: [], runVisible: true, doneSteps: 0, conclusion: null, corrupt: false });
+    Object.assign(this, { dispatched: [], calls: [], runVisible: true, doneSteps: 0, conclusion: null, corrupt: false, signing: 'temporary' });
   }
 
   private async handle(req: IncomingMessage): Promise<[number, string | Uint8Array]> {
@@ -73,7 +74,7 @@ export class FakeGitHub {
     }
     if (path === '/artifacts/99/zip') {
       const sha256 = this.corrupt ? 'x' : createHash('sha256').update(this.apk).digest('hex');
-      return [200, zipSync({ 'app.apk': this.apk, 'result.json': Buffer.from(JSON.stringify({ sha256, signing: 'temporary' })) })];
+      return [200, zipSync({ 'app.apk': this.apk, 'result.json': Buffer.from(JSON.stringify({ sha256, signing: this.signing })) })];
     }
     if (req.method === 'DELETE' || path.endsWith('/cancel')) return [204, ''];
     return [404, '{}'];

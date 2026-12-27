@@ -66,5 +66,5 @@ jobs:
           name: apk
           path: ${{ runner.temp }}/out/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90 # also how long installed apps can fetch this version
           compression-level: 0

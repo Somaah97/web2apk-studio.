@@ -158,6 +158,33 @@ if [ -n "${5:-}" ]; then
   check message_only_once no_message
 fi
 
+# --- Updating itself ----------------------------------------------------------------------
+if [ -n "${6:-}" ]; then
+  pkg=com.web2apk.updates
+  adb install -r "$6"
+  version() { adb shell dumpsys package "$pkg" | grep -oE 'versionCode=[0-9]+' | head -1; }
+  version_is() { for _ in $(seq 1 20); do [ "$(version)" = "versionCode=$1" ] && return 0; sleep 2; done; return 1; }
+  adb shell svc wifi enable; adb shell svc data enable
+  launch
+  check update_is_offered wait_for "NEW_NOTES"
+  tap "لاحقًا"
+  sleep 2
+  adb shell am force-stop "$pkg"; launch; sleep 8
+  no_offer() { ! screen | grep -q "NEW_NOTES"; }
+  check later_is_respected no_offer
+  adb shell pm clear "$pkg" >/dev/null
+  # The person allows this once, in the phone's settings.
+  adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
+  launch
+  wait_for "NEW_NOTES"
+  tap "تحديث"
+  check installer_opens wait_for "Update"
+  tap "Update\""
+  check new_version_installed version_is 2
+  launch; sleep 8
+  check no_offer_when_current no_offer
+fi
+
 adb logcat -d -b crash > "$shots/crash.txt"
 if grep -q "com.web2apk" "$shots/crash.txt"; then
   echo "::error title=emulator::FAIL app crashed"

@@ -197,7 +197,24 @@ test('builds an app from uploaded files and updates it remotely', async () => {
   assert.equal((await call('GET', path, undefined, anyone)).status, 404);
 
   const livePath = sent.liveUrl.replace('https://platform.test', '');
-  assert.deepEqual((await call('GET', livePath, undefined, anyone)).body, { url: null, banner: null, message: null });
+  assert.deepEqual((await call('GET', livePath, undefined, anyone)).body, { url: null, banner: null, message: null, update: null });
+
+  // A new permanently signed build reaches installed apps by itself, and stops when turned off.
+  github.reset();
+  github.signing = 'permanent';
+  const { body: second } = await call('POST', `/api/projects/${p.id}/builds`);
+  github.conclusion = 'success';
+  await until(second.id, 'succeeded');
+  const { update } = (await call('GET', livePath, undefined, anyone)).body;
+  assert.equal(update.versionCode, 2);
+  const file = await fetch(`${base}${livePath}/apk/2`);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), github.apk);
+  assert.equal((await fetch(`${base}${livePath}/apk/1`)).status, 404);
+  const quiet = { on: false, text: '', link: '' };
+  const off = { url: '', banner: quiet, message: { ...quiet, title: '', body: '', button: '' }, update: { on: false, notes: '', required: false } };
+  assert.equal((await call('PUT', `/api/projects/${p.id}/live`, off)).status, 200);
+  assert.equal((await call('GET', livePath, undefined, anyone)).body.update, null);
+  assert.equal((await fetch(`${base}${livePath}/apk/2`)).status, 404);
   const live = { url: '', banner: { on: true, text: 'خصم', color: '#FF0000', link: '' }, message: { on: false, title: '', body: '', button: '', link: '' } };
   assert.equal((await call('PUT', `/api/projects/${p.id}/live`, live, anyone)).status, 401);
   assert.equal((await call('PUT', `/api/projects/${p.id}/live`, { ...live, url: 'http://a.com' })).body.field, 'url');

@@ -25,6 +25,7 @@ function Form({ project, initial }: { project: ProjectWithBuilds; initial: Live 
     setError(null);
   };
   const banner = (next: Partial<Live['banner']>) => change({ banner: { ...live.banner, ...next } });
+  const update = (next: Partial<Live['update']>) => change({ update: { ...live.update, ...next } });
   const message = (next: Partial<Live['message']>) => change({ message: { ...live.message, ...next } });
 
   const submit = async (e: FormEvent) => {
@@ -76,6 +77,22 @@ function Form({ project, initial }: { project: ProjectWithBuilds; initial: Live 
         <Link to={`/projects/${project.id}`} className="text-brand underline">{project.appName}</Link>
       </div>
       <Notice tone="busy">يوصل التحديث للجوال عند فتح التطبيق. النسخ المبنية قبل هذه الميزة تحتاج إعادة بناء وتثبيت مرة واحدة.</Notice>
+
+      {section('وصول الإصدارات الجديدة للمستخدمين', live.update.on, (on) => update({ on }), (
+        <>
+          <p className="text-muted">
+            كل ما بنيت إصدارًا جديدًا، يطلع للمستخدم داخل التطبيق «فيه إصدار جديد» مع زر تحديث. أول مرة يطلب الجوال السماح بالتثبيت من التطبيق.
+          </p>
+          {field('notes', 'وش الجديد (اختياري)', live.update.notes, (notes) => update({ notes }), { max: 300, area: true, hint: 'يظهر للمستخدم في نافذة التحديث' })}
+          <label className="flex cursor-pointer items-start gap-3">
+            <input type="checkbox" className="mt-1.5 size-5 shrink-0 accent-brand" checked={live.update.required} onChange={(e) => update({ required: e.target.checked })} />
+            <span>
+              <span className="font-semibold">تحديث إجباري</span>
+              <span className="block text-sm text-muted">يخفي زر «لاحقًا»، وما يقدر المستخدم يكمل بدون تحديث. استخدمه للضرورة فقط.</span>
+            </span>
+          </label>
+        </>
+      ))}
 
       <Card>
         {field('url', 'رابط بديل للموقع', live.url, (url) => change({ url }), {

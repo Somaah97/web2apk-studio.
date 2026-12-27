@@ -13,4 +13,11 @@
     <string name="lock_settings">إعدادات الأمان</string>
     <string name="share">مشاركة</string>
     <string name="close">إغلاق</string>
+    <string name="update_title">فيه إصدار جديد</string>
+    <string name="update_body">الإصدار %1$s جاهز (%2$s).</string>
+    <string name="update_now">تحديث</string>
+    <string name="update_later">لاحقًا</string>
+    <string name="update_downloading">جاري تنزيل التحديث…</string>
+    <string name="update_failed">تعذّر التحديث. تأكد من الإنترنت وحاول مرة أخرى.</string>
+    <string name="cancel">إلغاء</string>
 </resources>

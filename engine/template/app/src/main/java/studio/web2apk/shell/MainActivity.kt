@@ -65,6 +65,7 @@ class MainActivity : Activity() {
     private val live by lazy { LiveUpdates(this) }
     private val bridge by lazy { PageBridge(this) }
     private val siteFiles by lazy { SiteFiles(assets) }
+    private val updater by lazy { Updater(this) }
     private var liveNow = JSONObject()
     private var dialog: AlertDialog? = null
     private val internalHosts = mutableSetOf<String>()
@@ -175,11 +176,17 @@ class MainActivity : Activity() {
         banner.visibility = View.VISIBLE
     }
 
+    /** A new version first, then the owner's message: never two windows at once. */
     private fun showMessage() {
+        if (dialog?.isShowing == true || lockView.visibility == View.VISIBLE || isFinishing) return
+        dialog = updater.offer(liveNow.optJSONObject("update")) { showOwnerMessage() }
+        if (dialog?.isShowing != true) showOwnerMessage()
+    }
+
+    private fun showOwnerMessage() {
         val data = liveNow.optJSONObject("message") ?: return
         val id = data.optString("id")
-        if (live.isDismissed(id) || dialog?.isShowing == true) return
-        if (lockView.visibility == View.VISIBLE || isFinishing) return
+        if (live.isDismissed(id) || lockView.visibility == View.VISIBLE || isFinishing) return
         live.dismiss(id)
         dialog = AlertDialog.Builder(this)
             .setTitle(data.optString("title"))

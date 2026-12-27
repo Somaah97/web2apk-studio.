@@ -66,9 +66,16 @@ export const apkFile = ({ apk, name }: { apk: Buffer; name: string }) =>
 export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger('Builds');
   private timer: NodeJS.Timeout | null = null;
+  private readonly onSuccess: (() => void)[] = [];
+  // Many phones ask for the same new version at once; GitHub should be asked only once.
+  private readonly recentApks = new Map<string, Buffer>();
   private stopped = false;
 
   constructor(private readonly db: Db, private readonly engine: BuildEngine, @Inject(CONFIG) private readonly config: AppConfig) {}
+
+  whenBuildSucceeds(callback: () => void) {
+    this.onSuccess.push(callback);
+  }
 
   // Builds keep running in the cloud while this server sleeps, so pick them up again on start.
   onApplicationBootstrap() {
@@ -136,6 +143,7 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
        where id = $1 and status in ${ACTIVE}`,
       [build.id, state.status, state.progress, externalId, state.startedAt ?? null, r?.apkPath ?? null, r?.size ?? null,
         r?.sha256 ?? null, r?.signing ?? null, r?.expiresAt ?? null]);
+    if (r) this.onSuccess.forEach((callback) => callback());
   }
 
   private async fail(id: string, reason: string, log: string | null = null, externalId: string | null = null) {
@@ -285,7 +293,12 @@ export class BuildsService implements OnApplicationBootstrap, OnModuleDestroy {
       throw new HttpException({ message: 'انتهت مدة حفظ الملف. اضغط إعادة البناء للحصول على نسخة جديدة.' }, 410);
     }
     try {
-      const apk = await this.engine.readApk(build.apk_path);
+      const apk = this.recentApks.get(build.id) ?? (await this.engine.readApk(build.apk_path));
+      if (apk.length < 12_000_000) {
+        this.recentApks.delete(build.id);
+        this.recentApks.set(build.id, apk);
+        if (this.recentApks.size > 4) this.recentApks.delete(this.recentApks.keys().next().value!);
+      }
       return { apk, name: `${build.package_id}-${versionName(build.version)}.apk` };
     } catch (error) {
       if (error instanceof EngineError) throw new HttpException({ message: error.message }, 502);

@@ -136,6 +136,8 @@ export function generate(config, outDir) {
     ...(config.allowCamera ? ['CAMERA'] : []),
     ...(config.allowLocation ? ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION'] : []),
     ...(config.appLock ? ['USE_BIOMETRIC'] : []),
+    // For the app to offer its own new versions.
+    ...(config.liveUrl ? ['REQUEST_INSTALL_PACKAGES'] : []),
   ].map((name) => `<uses-permission android:name="android.permission.${name}" />`);
   // Optional, so phones without the hardware can still install the app.
   if (config.allowCamera) permissions.push('<uses-feature android:name="android.hardware.camera" android:required="false" />');
@@ -229,6 +231,19 @@ export function addSite(zip, outDir) {
   if (!existsSync(join(assets, 'index.html'))) throw new Error('The site files have no index.html');
 }
 
+// Emulator tests only: lets the app talk to a server on the test machine.
+function trustTestServer(certificate, outDir) {
+  const main = join(outDir, 'app/src/main');
+  mkdirSync(join(main, 'res/raw'), { recursive: true });
+  cpSync(certificate, join(main, 'res/raw/test_ca.pem'));
+  writeFileSync(
+    join(main, 'res/xml/test_network.xml'),
+    '<network-security-config><base-config><trust-anchors><certificates src="system" /><certificates src="@raw/test_ca" /></trust-anchors></base-config></network-security-config>',
+  );
+  const manifest = join(main, 'AndroidManifest.xml');
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace('<application', '<application android:networkSecurityConfig="@xml/test_network"'));
+}
+
 // Accepts a GitHub event, whose inputs hold either a full config or the simple manual form.
 export function readConfig(json) {
   const inputs = json.inputs;
@@ -258,6 +273,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // SITE_ZIP lets tests use a local file.
     if (process.env.SITE_ZIP) addSite(readFileSync(process.env.SITE_ZIP), out);
     else if (config.site) addSite(await fetchSite(config.site), out);
+    if (process.env.TEST_CA) trustTestServer(process.env.TEST_CA, out);
     console.log(`Prepared ${config.packageId} version ${config.versionName}`);
   } catch (error) {
     console.error(`::error::${error.message}`);

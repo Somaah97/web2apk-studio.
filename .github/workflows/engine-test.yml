@@ -45,6 +45,17 @@ jobs:
           SITE_ZIP="$RUNNER_TEMP/site.zip" node engine/prepare.mjs engine/test/offline.json "$RUNNER_TEMP/project3"
           gradle -p "$RUNNER_TEMP/project3" :app:assembleRelease --no-daemon --console=plain
           engine/sign.sh "$RUNNER_TEMP/project3" "$RUNNER_TEMP/out3"
+      - name: Build two versions for the update test
+        run: |
+          cd "$RUNNER_TEMP"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout tls.key -out tls.pem -subj /CN=10.0.2.2 -addext subjectAltName=IP:10.0.2.2
+          for v in 1 2; do
+            echo "{\"websiteUrl\":\"https://example.com/\",\"appName\":\"Updates\",\"packageId\":\"com.web2apk.updates\",\"versionCode\":$v,\"liveUrl\":\"https://10.0.2.2:8443/live\"}" > "u$v.json"
+            TEST_CA="$RUNNER_TEMP/tls.pem" node "$GITHUB_WORKSPACE/engine/prepare.mjs" "u$v.json" "$RUNNER_TEMP/update$v"
+            gradle -p "$RUNNER_TEMP/update$v" :app:assembleRelease --no-daemon --console=plain
+            TEST_KEY="$RUNNER_TEMP/test.p12" "$GITHUB_WORKSPACE/engine/sign.sh" "$RUNNER_TEMP/update$v" "$RUNNER_TEMP/updateout$v"
+          done
+          nohup node "$GITHUB_WORKSPACE/engine/test/update-server.mjs" tls.key tls.pem updateout2/app.apk > server.log 2>&1 &
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -58,7 +69,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
-          script: engine/test/emulator.sh "$RUNNER_TEMP/out/app.apk" com.web2apk.sample "$RUNNER_TEMP/shots" "$RUNNER_TEMP/out2/app.apk" "$RUNNER_TEMP/out3/app.apk"
+          script: engine/test/emulator.sh "$RUNNER_TEMP/out/app.apk" com.web2apk.sample "$RUNNER_TEMP/shots" "$RUNNER_TEMP/out2/app.apk" "$RUNNER_TEMP/out3/app.apk" "$RUNNER_TEMP/updateout1/app.apk"
       - uses: actions/upload-artifact@v6
         if: always()
         with:

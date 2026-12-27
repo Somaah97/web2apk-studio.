@@ -24,7 +24,13 @@ new_key() {
     -storepass:env KEY_PASSWORD 2>/dev/null
 }
 
-if [ -n "${SIGNING_PASSWORD:-}" ]; then
+if [ -n "${TEST_KEY:-}" ]; then
+  # Tests that install one version over another need both signed alike.
+  export KEY_PASSWORD=only-for-emulator-tests
+  mode=temporary
+  [ -f "$TEST_KEY" ] || new_key "$TEST_KEY"
+  cp "$TEST_KEY" "$work/key.p12"
+elif [ -n "${SIGNING_PASSWORD:-}" ]; then
   if [ "${#SIGNING_PASSWORD}" -lt 24 ]; then
     echo "::error::SIGNING_PASSWORD must be at least 24 characters"
     exit 1

@@ -109,7 +109,7 @@ export function ProjectDetails() {
 
       <Card className="space-y-3">
         <h2>التحديث عن بُعد</h2>
-        <p className="text-muted">غيّر الرابط أو أظهر بانر أو رسالة في التطبيقات المثبتة، بدون إعادة بناء.</p>
+        <p className="text-muted">تحكم بوصول الإصدارات الجديدة للمستخدمين، وغيّر الرابط أو أظهر بانر أو رسالة في التطبيقات المثبتة.</p>
         {p.liveActive && <Notice tone="ok">فيه تحديث مفعّل حاليًا.</Notice>}
         <Link to={`/projects/${p.id}/live`} className={buttonClass('plain')}><Radio className="size-5" aria-hidden /> فتح التحديث عن بُعد</Link>
       </Card>
