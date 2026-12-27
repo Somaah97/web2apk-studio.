@@ -39,6 +39,12 @@ not_in_front() {
 retry_until_open() {
   for _ in $(seq 1 12); do
     screen | grep -q "Example Domain" && return 0
+    # When the network returns, the emulator's Play Services restart, and Android closes every app
+    # that shows web pages with them. Only that exact case is started again.
+    if ! in_front "$pkg" && adb logcat -d -b events | grep am_kill | grep "$pkg" | grep -q "in dying proc com.google"; then
+      echo "::warning title=emulator::Play Services restarted and closed the app"
+      launch
+    fi
     tap "إعادة المحاولة"
     sleep 6
   done
@@ -143,6 +149,7 @@ if [ -n "${4:-}" ]; then
   check no_lock_after_short_break wait_for "CAMERA"
   adb shell input keyevent HOME; sleep 35; launch; sleep 3
   check locks_after_long_break hidden
+  tap "فتح التطبيق" # the prompt may have closed; the button brings it back
   type_pin
   check opens_again wait_for "CAMERA"
   adb shell locksettings clear --old 1234
