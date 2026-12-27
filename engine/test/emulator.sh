@@ -6,7 +6,9 @@ apk=$1; pkg=$2; shots=$3
 mkdir -p "$shots"
 failures=0
 
-screen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+# The dump fails while something is animating. Without removing the last one first,
+# a failed dump would silently return what was on screen before.
+screen() { adb shell 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml 2>/dev/null'; }
 wait_for() {
   for _ in $(seq 1 25); do
     screen | grep -q "$1" && return 0
@@ -19,7 +21,7 @@ check() {
   if "$@"; then
     echo "::notice title=emulator::PASS $name"
   else
-    echo "::error title=emulator::FAIL $name | front: $(front) | screen: $(screen | grep -oE 'text="[^"]+"' | head -12 | tr '\n' ' ') | log: $(adb logcat -d -t 4000 | grep -E 'ActivityManager|ActivityTaskManager|WindowManager|AndroidRuntime' | grep -E "$pkg" | grep -E 'Kill|died|ANR|finish|START|crash|Exception|obscur' | tail -6 | cut -c1-260 | tr '\n' '~')"
+    echo "::error title=emulator::FAIL $name | front: $(front) | screen: $(screen | grep -oE 'text="[^"]+"' | head -12 | tr '\n' ' ') | events: $(adb logcat -d -b events | grep -E 'am_kill|am_proc_died|am_crash|am_anr|wm_finish_activity|wm_task_to_front|wm_task_moved|wm_set_resumed|am_proc_start' | tail -14 | cut -c1-170 | tr '\n' '~')"
     failures=$((failures + 1))
   fi
   adb exec-out screencap -p > "$shots/$name.png"
@@ -74,6 +76,8 @@ if tap "More information|Learn more"; then
 else
   echo "::warning title=emulator::link not found, skipped"
 fi
+# The browser that opened keeps starting up and could come back over the app.
+adb shell pm disable-user --user 0 com.android.chrome >/dev/null
 
 adb shell am force-stop "$pkg"
 adb shell pm clear "$pkg" >/dev/null
@@ -92,7 +96,14 @@ if [ -n "${4:-}" ]; then
   # Free hosting sleeps; wake the test page before opening it.
   curl -s -o /dev/null --retry 8 --retry-all-errors --max-time 90 https://web2apk-studio.onrender.com/device-check.html
   type_pin() { sleep 2; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; }
-  hidden() { ! screen | grep -q "CAMERA"; }
+  hidden() {
+    for _ in $(seq 1 10); do
+      local s; s=$(screen)
+      [ -n "$s" ] && { ! grep -q "CAMERA" <<<"$s"; return; }
+      sleep 2
+    done
+    return 1
+  }
 
   launch
   check lock_without_phone_pin_explains wait_for "إعدادات الأمان"
@@ -102,9 +113,13 @@ if [ -n "${4:-}" ]; then
   launch
   for _ in 1 2 3 4 5; do
     sleep 4
-    screen | grep -q "التطبيق مقفل" && break
-    adb shell input keyevent BACK
+    now=$(screen)
+    echo "lock step: $(front) $(grep -oE 'text="[^"]+"' <<<"$now" | tr '\n' ' ')" | tee -a "$shots/lock.txt"
+    grep -q "التطبيق مقفل" <<<"$now" && break
+    # Only when the phone's own prompt is really showing: BACK on our lock screen leaves the app.
+    grep -q "افتحه ببصمتك" <<<"$now" && adb shell input keyevent BACK
   done
+  echo "::notice title=lock steps::$(tr '\n' '~' < "$shots/lock.txt")"
   check lock_cancel_stays_locked wait_for "التطبيق مقفل"
   check lock_cancel_hides_page hidden
   tap "فتح التطبيق"
@@ -154,8 +169,35 @@ if [ -n "${5:-}" ]; then
   check remote_banner_shows wait_for "BANNER_OK"
   adb shell am force-stop "$pkg"
   launch; sleep 5
-  no_message() { local s; s=$(screen); grep -q "BANNER_OK" <<<"$s" && ! grep -q "MESSAGE_OK" <<<"$s"; }
+  no_message() { local s; wait_for "BANNER_OK"; s=$(screen); grep -q "BANNER_OK" <<<"$s" && ! grep -q "MESSAGE_OK" <<<"$s"; }
   check message_only_once no_message
+fi
+
+# --- Updating itself ----------------------------------------------------------------------
+if [ -n "${6:-}" ]; then
+  pkg=com.web2apk.updates
+  adb install -r "$6"
+  version() { adb shell dumpsys package "$pkg" | grep -oE 'versionCode=[0-9]+' | head -1; }
+  version_is() { for _ in $(seq 1 20); do [ "$(version)" = "versionCode=$1" ] && return 0; sleep 2; done; return 1; }
+  adb shell svc wifi enable; adb shell svc data enable
+  launch
+  check update_is_offered wait_for "NEW_NOTES"
+  tap "لاحقًا"
+  sleep 2
+  adb shell am force-stop "$pkg"; launch; sleep 8
+  no_offer() { wait_for "Example Domain" && ! screen | grep -q "NEW_NOTES"; }
+  check later_is_respected no_offer
+  adb shell pm clear "$pkg" >/dev/null
+  # The person allows this once, in the phone's settings.
+  adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES allow
+  launch
+  wait_for "NEW_NOTES"
+  tap "تحديث"
+  check installer_opens wait_for "Update"
+  tap "Update\""
+  check new_version_installed version_is 2
+  launch; sleep 8
+  check no_offer_when_current no_offer
 fi
 
 adb logcat -d -b crash > "$shots/crash.txt"
