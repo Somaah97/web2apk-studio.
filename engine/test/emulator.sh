@@ -6,7 +6,9 @@ apk=$1; pkg=$2; shots=$3
 mkdir -p "$shots"
 failures=0
 
-screen() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell cat /sdcard/ui.xml; }
+# The dump fails while something is animating. Without removing the last one first,
+# a failed dump would silently return what was on screen before.
+screen() { adb shell 'rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml 2>/dev/null'; }
 wait_for() {
   for _ in $(seq 1 25); do
     screen | grep -q "$1" && return 0
@@ -92,7 +94,14 @@ if [ -n "${4:-}" ]; then
   # Free hosting sleeps; wake the test page before opening it.
   curl -s -o /dev/null --retry 8 --retry-all-errors --max-time 90 https://web2apk-studio.onrender.com/device-check.html
   type_pin() { sleep 2; adb shell input text 1234; adb shell input keyevent ENTER; sleep 3; }
-  hidden() { ! screen | grep -q "CAMERA"; }
+  hidden() {
+    for _ in $(seq 1 10); do
+      local s; s=$(screen)
+      [ -n "$s" ] && { ! grep -q "CAMERA" <<<"$s"; return; }
+      sleep 2
+    done
+    return 1
+  }
 
   launch
   check lock_without_phone_pin_explains wait_for "إعدادات الأمان"
@@ -156,7 +165,7 @@ if [ -n "${5:-}" ]; then
   check remote_banner_shows wait_for "BANNER_OK"
   adb shell am force-stop "$pkg"
   launch; sleep 5
-  no_message() { local s; s=$(screen); grep -q "BANNER_OK" <<<"$s" && ! grep -q "MESSAGE_OK" <<<"$s"; }
+  no_message() { local s; wait_for "BANNER_OK"; s=$(screen); grep -q "BANNER_OK" <<<"$s" && ! grep -q "MESSAGE_OK" <<<"$s"; }
   check message_only_once no_message
 fi
 
@@ -172,7 +181,7 @@ if [ -n "${6:-}" ]; then
   tap "لاحقًا"
   sleep 2
   adb shell am force-stop "$pkg"; launch; sleep 8
-  no_offer() { ! screen | grep -q "NEW_NOTES"; }
+  no_offer() { wait_for "Example Domain" && ! screen | grep -q "NEW_NOTES"; }
   check later_is_respected no_offer
   adb shell pm clear "$pkg" >/dev/null
   # The person allows this once, in the phone's settings.
